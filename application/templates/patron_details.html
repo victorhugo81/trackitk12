@@ -105,7 +105,7 @@
                                     <div class="d-flex justify-content-end gap-2">
 
                                         {% if not device.return_at %}
-                                        <form action="{{ url_for('routes.return_device', device_id=device.id) }}" method="POST" onsubmit="return confirm('Mark this device as returned?');">
+                                        <form action="{{ url_for('routes.return_device', device_id=device.id) }}" method="POST" class="confirm-return-form">
                                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                             <button type="submit" class="btn table-button-edit font-weight-bold" title="Mark as returned">
                                                 <i class="material-symbols-rounded position-relative text-lg">assignment_return</i>
@@ -170,6 +170,14 @@
         </div>
     </div>
 </div>
+
+<script nonce="{{ csp_nonce }}">
+document.addEventListener('submit', function (e) {
+    if (e.target.matches('.confirm-return-form') && !confirm('Mark this device as returned?')) {
+        e.preventDefault();
+    }
+});
+</script>
 
 <script nonce="{{ csp_nonce }}">
 (function () {

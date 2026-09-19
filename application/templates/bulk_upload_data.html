@@ -22,7 +22,7 @@
             <h3 class="mb-3">
                 <i class="material-symbols-rounded position-relative me-1" style="font-size:1.2rem; vertical-align:middle;">info</i>
                 Instructions
-            </h5>
+            </h3>
             <ol class="text-sm ps-3">
                 <li class="mb-1">Download the CSV template using the button on the upload form.</li>
                 <li class="mb-1">Fill in all required columns for each user row. Do not remove or rename column headers.</li>
@@ -38,10 +38,10 @@
                 <h3 class="mt-3">
                     <i class="material-symbols-rounded position-relative me-1" style="font-size:1.2rem; vertical-align:middle;">table_chart</i>
                     sites.csv
-                </h5>
+                </h3>
         </div>
         <div class="col justify-content-end d-flex">
-            <a href="{{ url_for('static', filename='download/site_bulk_template_upload.csv') }}" 
+            <a href="{{ url_for('static', filename='downloads/sites.csv') }}"
             class="btn btn-outline-dark" download>
                 <i class="material-symbols-rounded position-relative me-1" 
                 style="font-size:1rem; vertical-align:middle;">download</i>
@@ -95,11 +95,52 @@
                             <td class="text-muted">345 Main Street, Anytown, CA 12345</td>
                         </tr>
                         <tr>
+                            <td class="ps-3 font-weight-bold">sitecity</td>
+                            <td><span class="badge badge-sm bg-gradient-danger">Required</span></td>
+                            <td>City</td>
+                            <td class="text-muted">Gotham City</td>
+                        </tr>
+                        <tr>
+                            <td class="ps-3 font-weight-bold">sitestate</td>
+                            <td><span class="badge badge-sm bg-gradient-danger">Required</span></td>
+                            <td>State</td>
+                            <td class="text-muted">NJ</td>
+                        </tr>
+                        <tr>
+                            <td class="ps-3 font-weight-bold">sitezip</td>
+                            <td><span class="badge badge-sm bg-gradient-danger">Required</span></td>
+                            <td>Zip code</td>
+                            <td class="text-muted">10001</td>
+                        </tr>
+                        <tr>
+                            <td class="ps-3 font-weight-bold">prnfirstn</td>
+                            <td><span class="badge badge-sm bg-gradient-secondary">Optional</span></td>
+                            <td>Principal first name</td>
+                            <td class="text-muted">Olivia</td>
+                        </tr>
+                        <tr>
+                            <td class="ps-3 font-weight-bold">prnlastn</td>
+                            <td><span class="badge badge-sm bg-gradient-secondary">Optional</span></td>
+                            <td>Principal last name</td>
+                            <td class="text-muted">Carr</td>
+                        </tr>
+                        <tr>
+                            <td class="ps-3 font-weight-bold">email</td>
+                            <td><span class="badge badge-sm bg-gradient-secondary">Optional</span></td>
+                            <td>Principal email</td>
+                            <td class="text-muted">olivia.carr@gotham.org</td>
+                        </tr>
+                        <tr>
+                            <td class="ps-3 font-weight-bold">phone</td>
+                            <td><span class="badge badge-sm bg-gradient-secondary">Optional</span></td>
+                            <td>Principal phone</td>
+                            <td class="text-muted">5557683910</td>
+                        </tr>
+                        <tr>
                             <td class="ps-3 font-weight-bold">site_type</td>
                             <td><span class="badge badge-sm bg-gradient-danger">Required</span></td>
-                            <td>Site Level or category</td>
-                            <td class="text-muted">Elementary, Middle, High</td>
-                        </tr>
+                            <td>Site type (must match existing site types)</td>
+                            <td class="text-muted">Elementary, Middle, High, K-8, K-12</td>
                         <tr></tr>
                     </tbody>
                         </table>
@@ -110,10 +151,10 @@
                 <h3 class="mt-4 mb-3">
                     <i class="material-symbols-rounded position-relative me-1" style="font-size:1.2rem; vertical-align:middle;">table_chart</i>
                     users.csv
-                </h5>
+                </h3>
         </div>
         <div class="col justify-content-end d-flex">
-            <a href="{{ url_for('static', filename='download/user_bulk_template_upload.csv') }}" 
+            <a href="{{ url_for('static', filename='downloads/users.csv') }}"
             class="btn btn-outline-dark mt-3" download>
                 <i class="material-symbols-rounded position-relative me-1" 
                 style="font-size:1rem; vertical-align:middle;">download</i>
@@ -325,7 +366,7 @@
 
                         <!-- Drag and Drop Zone -->
                         <div id="dropZone" class="drop-file-upload">
-                            <i class="material-symbols-rounded" style="font-size: 3rem; color: #344767;">upload_file</i>
+                            <i class="material-symbols-rounded">upload_file</i>
                             <p class="fw-bold mt-2 mb-1" style="font-size: 1.05rem;">Click or drag and drop your CSV files here</p>
                            <p class="text-muted text-sm mb-0">Accepts <strong>users.csv</strong>, <strong>sites.csv</strong>, and/or <strong>patrons.csv</strong> &mdash; maximum 10 MB each</p>                            <input type="file" id="csvFile" name="csvFile" accept=".csv" multiple class="d-none">
                             <div id="fileName" class="text-sm mt-3"></div>
@@ -420,8 +461,7 @@
                                 <div class="form-check form-switch">
                                     <input class="form-check-input" type="checkbox" id="ftp_schedule_enabled"
                                            name="ftp_schedule_enabled"
-                                           {{ 'checked' if org and org.ftp_schedule_enabled else '' }}
-                                           onchange="document.getElementById('scheduleFields').classList.toggle('d-none', !this.checked)">
+                                           {{ 'checked' if org and org.ftp_schedule_enabled else '' }}>
                                     <label class="form-check-label text-sm font-weight-bold" for="ftp_schedule_enabled">
                                         Enable automatic import
                                     </label>
@@ -474,7 +514,7 @@
                         </div>
 
                         <div class="d-flex justify-content-end gap-2">
-                            <button type="button" class="btn btn-outline-dark p-3" onclick="saveFtpSettings()">
+                            <button type="button" id="saveFtpSettingsBtn" class="btn btn-outline-dark p-3">
                                 <i class="material-symbols-rounded position-relative me-1" style="font-size:1rem; height: 25px; vertical-align:middle;">save</i>
                                 Save Settings
                             </button>
@@ -500,10 +540,10 @@
     <div class="table-per-page-section mt-2">
         <div class="row justify-content-between align-items-center">
             <div class="col">
-                <h3 class="mb-0 ps-2">
+                <h5 class="mb-0 ps-2">
                     <i class="material-symbols-rounded position-relative me-1" style="font-size:1.2rem; vertical-align:middle;">history</i>
                     Review Upload Log
-                </h3>
+                </h5>
             </div>
             <div class="col-auto pe-3">
                 <span class="text-xs text-muted">{{ user_logs.total }} total record{{ 's' if user_logs.total != 1 }}</span>
@@ -615,6 +655,10 @@
 <!-- End main content card -->
 
 <script nonce="{{ csp_nonce }}">
+document.getElementById('ftp_schedule_enabled').addEventListener('change', function () {
+    document.getElementById('scheduleFields').classList.toggle('d-none', !this.checked);
+});
+
 const dropZone = document.getElementById('dropZone');
 const fileInput = document.getElementById('csvFile');
 const fileNameDisplay = document.getElementById('fileName');
@@ -709,6 +753,7 @@ function saveFtpSettings() {
     if (typeof window.clearUnsavedGuard === 'function') window.clearUnsavedGuard();
     form.submit();
 }
+document.getElementById('saveFtpSettingsBtn').addEventListener('click', saveFtpSettings);
 
 // Activate the correct tab from ?tab=xxx query param
 (function () {

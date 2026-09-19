@@ -9,14 +9,14 @@
         <div class="bg-gradient-main custom-title-card">
           <h2 class="text-white text-capitalize ps-3"><i class="material-symbols-rounded opacity-5">snippet_folder</i> {{ current_page_name }}</h2>
                 </div>
-                <div class="card-body px-0 pb-2">
+                <div class="card-body pb-2">
                     <br>
                     <div class="table-per-page-section">
                         <div class="row justify-content-between">
                             <div class="col-4">
                                 <form method="get" class="d-flex">
                                     <label for="per_page">Items per page: </label>
-                                    <select name="per_page" id="per_page" class="per-page-drop" onchange="this.form.submit()">
+                                    <select name="per_page" id="per_page" class="per-page-drop auto-submit">
                                         <option value="10" {% if per_page == 10 %}selected{% endif %}>10</option>
                                         <option value="20" {% if per_page == 25 %}selected{% endif %}>25</option>
                                         <option value="50" {% if per_page == 50 %}selected{% endif %}>50</option>

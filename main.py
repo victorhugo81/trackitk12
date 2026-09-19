@@ -79,6 +79,7 @@ def create_app(config_name=None):
     scheduler.init_app(app)
     cache.init_app(app, config={'CACHE_TYPE': 'SimpleCache', 'CACHE_DEFAULT_TIMEOUT': 7200})
     login_manager.login_view = "routes.login"
+    login_manager.login_message = None  # Don't flash "Please log in to access this page." before redirecting
 
     migrate = Migrate(app, db)
 

@@ -89,6 +89,8 @@
     </div>
   </aside>
 
+  <div class="sidenav-backdrop" id="sidenavBackdrop"></div>
+
   <main class="main-content position-relative">
 
     <!-- Top utility bar -->
@@ -96,33 +98,17 @@
       <div class="container-fluid px-0">
         <div class="collapse navbar-collapse" id="navbar">
 
-          <!-- Mobile brand + menu toggle (sidenav is hidden below 1024px) -->
-          <div class="d-flex align-items-center mobileOnly" id="menuToggle">
-            <a class="navbar-brand me-auto" href="{{ url_for('routes.index') }}">
+          <!-- Mobile brand + menu toggle — opens the actual sidebar as a drawer below 1024px.
+               A 3-column grid (spacer / logo / button) keeps the logo truly centered on the
+               bar regardless of the button's width, without relying on absolute positioning. -->
+          <div class="mobileOnly" id="menuToggle">
+            <span class="mobile-toggle-spacer" aria-hidden="true"></span>
+            <a class="navbar-brand" href="{{ url_for('routes.index') }}">
               <img src="{{ url_for('static', filename='img/logo.png') }}" style="max-height:1.75rem;" alt="TrackITK12">
             </a>
-            <button class="mobile-menu-toggle" aria-expanded="false" aria-controls="menu" aria-label="Open navigation menu">
+            <button class="mobile-menu-toggle" aria-expanded="false" aria-controls="sidenav-main" aria-label="Open navigation menu">
               <span></span><span></span><span></span>
             </button>
-
-            <ul class="mobile-menu" id="menu">
-              <li><a href="{{ url_for('routes.index') }}"{% if request.endpoint == 'routes.index' %} class="active"{% endif %}>Dashboard</a></li>
-              <li><a href="{{ url_for('routes.patrons') }}"{% if request.endpoint in ['routes.patrons','routes.patron_details','routes.edit_patron','routes.add_patron'] %} class="active"{% endif %}>Patrons</a></li>
-              <li><a href="{{ url_for('routes.devices') }}"{% if request.endpoint in ['routes.devices','routes.add_device','routes.edit_device'] %} class="active"{% endif %}>Devices</a></li>
-              <li><a href="{{ url_for('routes.categories') }}"{% if request.endpoint in ['routes.categories','routes.add_category','routes.edit_category'] %} class="active"{% endif %}>Categories</a></li>
-              <li><a href="{{ url_for('routes.profile') }}"{% if request.endpoint == 'routes.profile' %} class="active"{% endif %}>Profile</a></li>
-
-              {% if current_user.is_admin %}
-              <li class="nav-cat-list"><h6 class="text-uppercase text-xxs">Settings</h6></li>
-              <li><a href="{{ url_for('routes.users') }}"{% if request.endpoint in ['routes.users','routes.add_user','routes.edit_user'] %} class="active"{% endif %}>Users</a></li>
-              <li><a href="{{ url_for('routes.roles') }}"{% if request.endpoint in ['routes.roles','routes.add_role','routes.edit_role'] %} class="active"{% endif %}>Roles</a></li>
-              <li><a href="{{ url_for('routes.organization') }}"{% if request.endpoint in ['routes.organization','routes.upload_users'] %} class="active"{% endif %}>Data Integration</a></li>
-              <li><a href="{{ url_for('routes.sites') }}"{% if request.endpoint in ['routes.sites','routes.add_site','routes.edit_site'] %} class="active"{% endif %}>Sites</a></li>
-              <li><a href="{{ url_for('routes.notifications') }}"{% if request.endpoint in ['routes.notifications','routes.add_notification','routes.edit_notification'] %} class="active"{% endif %}>Notifications</a></li>
-              {% endif %}
-
-              <li><a href="{{ url_for('routes.logout') }}">Log Out</a></li>
-            </ul>
           </div>
 
           <ul class="navbar-nav d-flex align-items-center justify-content-end ms-auto">

@@ -14,7 +14,7 @@
                     {{ form.hidden_tag() }}
 
                     <!-- Sticky action bar -->
-                    <div class="col-12 d-flex justify-content-end align-items-center sticky-top bg-white py-2 mb-4 border-bottom">
+                    <div class="col-12 d-flex flex-wrap justify-content-end align-items-center gap-2 sticky-top bg-white py-2 mb-4 border-bottom">
                         <div class="d-flex gap-2 mt-3">
                             {{ form.submit(class="btn bg-gradient-main") }}
                             <a type="button" class="btn reset-button-box shadow-dark" href="/sites">Back</a>
@@ -54,6 +54,40 @@
                         <div class="col-12">
                             {{ form.site_address.label(class="form-label") }}
                             {{ form.site_address(class="form-control") }}
+                        </div>
+                        <div class="col-12 col-sm-6 col-lg-5">
+                            {{ form.site_city.label(class="form-label") }}
+                            {{ form.site_city(class="form-control") }}
+                        </div>
+                        <div class="col-6 col-lg-3">
+                            {{ form.site_state.label(class="form-label") }}
+                            {{ form.site_state(class="form-control") }}
+                        </div>
+                        <div class="col-6 col-lg-4">
+                            {{ form.site_zip.label(class="form-label") }}
+                            {{ form.site_zip(class="form-control") }}
+                        </div>
+                    </div>
+
+                    <!-- Section: Principal Contact -->
+                    <p class="text-uppercase text-sm text-muted fw-bold mb-2 mt-5">Principal Contact</p>
+                    <hr class="mt-0 mb-3">
+                    <div class="row g-3">
+                        <div class="col-12 col-sm-6 col-lg-3">
+                            {{ form.principal_first_name.label(class="form-label") }}
+                            {{ form.principal_first_name(class="form-control") }}
+                        </div>
+                        <div class="col-12 col-sm-6 col-lg-3">
+                            {{ form.principal_last_name.label(class="form-label") }}
+                            {{ form.principal_last_name(class="form-control") }}
+                        </div>
+                        <div class="col-12 col-sm-6 col-lg-3">
+                            {{ form.principal_email.label(class="form-label") }}
+                            {{ form.principal_email(class="form-control", type="email") }}
+                        </div>
+                        <div class="col-12 col-sm-6 col-lg-3">
+                            {{ form.principal_phone.label(class="form-label") }}
+                            {{ form.principal_phone(class="form-control") }}
                         </div>
                     </div>
 

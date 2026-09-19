@@ -102,10 +102,48 @@ class Site(db.Model):
     site_code = db.Column(db.String(100), nullable=False, unique=True)
     site_address = db.Column(db.String(100), nullable=False)
     site_type = db.Column(db.String(100), nullable=False)
+    site_city = db.Column(db.String(100), nullable=True)
+    site_state = db.Column(db.String(50), nullable=True)
+    site_zip = db.Column(db.String(20), nullable=True)
+    principal_first_name = db.Column(db.String(50), nullable=True)
+    principal_last_name = db.Column(db.String(50), nullable=True)
+    principal_email_enc = db.Column(db.String(512), nullable=True)
+    principal_email_hash = db.Column(db.String(64), nullable=True, index=True)
+    principal_phone_enc = db.Column(db.String(512), nullable=True)
     # Relationships
     users = db.relationship('User', backref='site', lazy=True)
     patrons = db.relationship('Patron', backref='site', lazy=True)
     devices = db.relationship('Device', back_populates='site', lazy=True)
+
+    @property
+    def principal_email(self):
+        from flask import current_app
+        from .utils import decrypt_field
+        return decrypt_field(self.principal_email_enc or '', current_app.config['ENCRYPTION_KEY'])
+
+    @principal_email.setter
+    def principal_email(self, value):
+        from flask import current_app
+        from .utils import encrypt_field, hash_email
+        key = current_app.config['ENCRYPTION_KEY']
+        self.principal_email_enc = encrypt_field(value, key) if value else None
+        self.principal_email_hash = hash_email(value, key) if value else None
+
+    @property
+    def principal_phone(self):
+        from flask import current_app
+        from .utils import decrypt_field
+        return decrypt_field(self.principal_phone_enc or '', current_app.config['ENCRYPTION_KEY'])
+
+    @principal_phone.setter
+    def principal_phone(self, value):
+        from flask import current_app
+        from .utils import encrypt_field
+        self.principal_phone_enc = encrypt_field(value, current_app.config['ENCRYPTION_KEY']) if value else None
+
+    def get_principal_name(self):
+        name = f"{self.principal_first_name or ''} {self.principal_last_name or ''}".strip()
+        return name or None
 
 
 
@@ -175,6 +213,7 @@ class Device(db.Model):
     chkout_at = db.Column(db.DateTime, default=_utcnow, nullable=False)
     updated_at = db.Column(db.DateTime, onupdate=_utcnow)
     return_at = db.Column(db.DateTime, nullable=True)
+    expiration_date = db.Column(db.Date, nullable=True)
     comments = db.Column(db.Text, nullable=True)
     in_repair = db.Column(db.Boolean, default=False, nullable=False)
     repair_date = db.Column(db.DateTime, nullable=True)
@@ -189,6 +228,7 @@ class Device(db.Model):
     site = db.relationship('Site', back_populates='devices')
     repair_comments = db.relationship('DeviceComment', back_populates='device', order_by='DeviceComment.created_at.desc()', lazy=True)
     history = db.relationship('DeviceHistory', back_populates='device', order_by='DeviceHistory.changed_at.desc()', lazy=True)
+    issues = db.relationship('DeviceIssue', back_populates='device', order_by='DeviceIssue.created_at.desc()', cascade='all, delete-orphan', lazy=True)
 
 
 class DeviceComment(db.Model):
@@ -200,6 +240,23 @@ class DeviceComment(db.Model):
     # Relationships
     device = db.relationship('Device', back_populates='repair_comments')
     author = db.relationship('User', foreign_keys=[user_id])
+
+
+class DeviceIssue(db.Model):
+    """A single tracked repair issue for a device — open until a technician resolves it."""
+    __tablename__ = 'device_issue'
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    device_id = db.Column(db.Integer, db.ForeignKey('device.id', ondelete='CASCADE'), nullable=False, index=True)
+    description = db.Column(db.String(255), nullable=False)
+    status = db.Column(db.String(10), default='open', nullable=False, index=True)  # 'open' | 'fixed'
+    created_at = db.Column(db.DateTime, default=_utcnow, nullable=False)
+    created_by_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='SET NULL'), nullable=True)
+    resolved_at = db.Column(db.DateTime, nullable=True)
+    resolved_by_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='SET NULL'), nullable=True)
+
+    device = db.relationship('Device', back_populates='issues')
+    created_by = db.relationship('User', foreign_keys=[created_by_id])
+    resolved_by = db.relationship('User', foreign_keys=[resolved_by_id])
 
 
 class DeviceHistory(db.Model):

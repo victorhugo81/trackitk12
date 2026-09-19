@@ -40,7 +40,7 @@
             </h3>
         </div>
         <div class="col justify-content-end d-flex">
-            <a href="{{ url_for('static', filename='downloads/sample_device_upload.csv') }}"
+            <a href="{{ url_for('static', filename='downloads/devices.csv') }}"
                class="btn btn-outline-dark" download>
                 <i class="material-symbols-rounded position-relative me-1"
                    style="font-size:1rem; vertical-align:middle;">download</i>
@@ -87,15 +87,15 @@
                 <tr>
                     <td class="ps-3 font-weight-bold">device_condition</td>
                     <td><span class="badge badge-sm bg-gradient-danger">Required</span></td>
-                    <td>One of: <code>New</code>, <code>Used</code>, <code>Broken Screen</code>, <code>Damaged Keyboard</code>, <br>
-                        <code>Not Charging</code>, <code>Water Damaged</code>, <code>Not Turning On</code>, <code>Other</code></td>
-                    <td class="text-muted">Used</td>
+                    <td>One of: <code>new</code>, <code>good</code>, <code>broken_screen</code>, <code>damaged_keyboard</code>, <br>
+                        <code>not_charging</code>, <code>water_damaged</code>, <code>lost</code></td>
+                    <td class="text-muted">good</td>
                 </tr>
                 <tr>
                     <td class="ps-3 font-weight-bold">site_name</td>
                     <td><span class="badge badge-sm bg-gradient-danger">Required</span></td>
                     <td>Must match an existing site (case-insensitive)</td>
-                    <td class="text-muted">Lincoln Elementary</td>
+                    <td class="text-muted">Lincoln Elementary School</td>
                 </tr>
                 <tr>
                     <td class="ps-3 font-weight-bold">device_tag</td>
@@ -116,10 +116,18 @@
                     <td class="text-muted">2026-06-15</td>
                 </tr>
                 <tr>
+                    <td class="ps-3 font-weight-bold">expiration_date</td>
+                    <td><span class="badge badge-sm bg-gradient-secondary">Optional</span></td>
+                    <td>Warranty / lifecycle expiration date</td>
+                    <td class="text-muted">2028-06-15</td>
+                </tr>
+                <tr>
                     <td class="ps-3 font-weight-bold">comments</td>
                     <td><span class="badge badge-sm bg-gradient-secondary">Optional</span></td>
                     <td>Any notes about the device</td>
                     <td class="text-muted">Screen cracked</td>
+                </tr>
+                <tr>
                 </tr>
             </tbody>
         </table>
@@ -139,7 +147,7 @@
 
                 <!-- Drag and Drop Zone -->
                 <div id="deviceDropZone" class="drop-file-upload">
-                    <i class="material-symbols-rounded" style="font-size: 3rem; color: #344767;">upload_file</i>
+                    <i class="material-symbols-rounded">upload_file</i>
                     <p class="fw-bold mt-2 mb-1" style="font-size: 1.05rem;">Click or drag and drop your CSV file here</p>
                     <p class="text-muted text-sm mb-0">Accepts <strong>devices.csv</strong> &mdash; maximum 10 MB</p>
                     <input type="file" id="deviceCsvFile" name="csvFile" accept=".csv" class="d-none">

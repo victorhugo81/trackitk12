@@ -615,26 +615,11 @@ function toggleSidenav() {
   }
 }
 
-// Resize navbar color depends on configurator active type of sidenav
-
-let referenceButtons = document.querySelector('[data-class]');
-
-if (sidenav) {
-  window.addEventListener("resize", navbarColorOnResize);
-
-  function navbarColorOnResize() {
-    if (window.innerWidth > 1200) {
-      if (referenceButtons?.classList.contains('active') && referenceButtons?.getAttribute('data-class') === 'bg-transparent') {
-        sidenav.classList.remove('bg-white');
-      } else {
-        sidenav.classList.add('bg-white');
-      }
-    } else {
-      sidenav.classList.add('bg-white');
-      sidenav.classList.remove('bg-transparent');
-    }
-  }
-}
+// NOTE: the original Material Dashboard template's "sidenav color configurator"
+// (and the resize handler that toggled the sidenav to bg-white based on its
+// active selection) has been removed — this app always renders a fixed dark
+// sidenav and never had that configurator UI, so the handler was forcing the
+// sidenav to white on every window resize with no way to opt out.
 
 // Deactivate sidenav type buttons on resize and small screens
 window.addEventListener("resize", sidenavTypeOnResize);

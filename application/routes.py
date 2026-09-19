@@ -4,13 +4,13 @@ from flask_login import login_user, login_required, logout_user, current_user
 from flask_paginate import Pagination, get_page_args
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
-from .models import User, Role, Site, Notification, Organization, Device, Category, Patron, DeviceComment, BulkUploadLog, DeviceHistory
+from .models import User, Role, Site, Notification, Organization, Device, Category, Patron, DeviceComment, BulkUploadLog, DeviceHistory, DeviceIssue
 from .forms import LoginForm, UserForm, RoleForm, SiteForm, NotificationForm, OrganizationForm, EmailConfigForm, DeviceForm, CategoryForm, PatronForm
 from .utils import validate_password, validate_file_upload, encrypt_mail_password, decrypt_mail_password, encrypt_field, decrypt_field, hash_email
 from .email_utils import send_temp_password_email, send_password_updated_email
 from main import db, login_manager, mail, limiter, scheduler, cache
 from flask_mail import Message
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import time, os, re, csv, logging, secrets, ftplib, io, socket
 from sqlalchemy.sql import func
 from sqlalchemy import case
@@ -546,6 +546,42 @@ def index():
     repair_devices = repair_query.order_by(Device.repair_date.asc()).all()
     today = datetime.now(timezone.utc).date()
 
+    # Already-expired laptops only, most-overdue first, with the same
+    # site/grade/role filters as the rest of the dashboard.
+    expired_devices = (
+        base_q.join(Category, Device.category_id == Category.id)
+        .filter(Category.category_name.ilike('laptop'))
+        .filter(Device.expiration_date != None, Device.expiration_date < today)
+        .order_by(Device.expiration_date.asc())
+        .all()
+    )
+
+    # Most common repair issues (open + fixed) with the same filters applied.
+    issue_q = db.session.query(
+        DeviceIssue.description,
+        db.func.count(DeviceIssue.id)
+    ).join(Device, DeviceIssue.device_id == Device.id)
+    if site_filter:
+        issue_q = issue_q.filter(Device.site_id == int(site_filter))
+    if category_filter:
+        issue_q = issue_q.filter(Device.category_id == int(category_filter))
+    if grade_filter or role_filter:
+        issue_q = issue_q.join(Patron, Device.assigned_to_id == Patron.id)
+        if grade_filter:
+            issue_q = issue_q.filter(Patron.grade == grade_filter)
+        if role_filter:
+            issue_q = issue_q.filter(Patron.role_id == int(role_filter))
+    issue_stats = (
+        issue_q.group_by(DeviceIssue.description)
+        .order_by(db.func.count(DeviceIssue.id).desc())
+        .all()
+    )
+    # Plain tuples (not SQLAlchemy Row objects) so the dashboard's pie chart
+    # can serialize this straight to JSON with |tojson. Not limited here — the
+    # chart itself groups everything past the top 5 into an "Others" slice,
+    # which needs the full, accurate remainder to sum correctly.
+    issue_stats = [(description, count) for description, count in issue_stats]
+
     return render_template(
         'index.html',
         total_devices=total_devices,
@@ -554,6 +590,8 @@ def index():
         in_repair=in_repair,
         category_stats=category_stats,
         repair_devices=repair_devices,
+        expired_devices=expired_devices,
+        issue_stats=issue_stats,
         today=today,
         sites=sites,
         roles=roles,
@@ -894,7 +932,11 @@ def _find_site(name):
 
 
 def _process_sites_rows(rows):
-    """Upsert sites from a list of CSV row dicts. Returns (added, updated)."""
+    """Upsert sites from a list of CSV row dicts. Returns (added, updated).
+
+    site_city, site_state, site_zip, and principal contact info (first/last
+    name, email, phone) are optional — a row missing them still imports.
+    """
     added = updated = 0
     required = ['site_name', 'site_code', 'site_cds', 'site_acronyms', 'site_address', 'site_type']
     for row in rows:
@@ -906,6 +948,15 @@ def _process_sites_rows(rows):
             Site.query.filter_by(site_acronyms=row['site_acronyms'].strip()).first() or
             Site.query.filter_by(site_code=row['site_code'].strip()).first()
         )
+        optional = {
+            'site_city':             (row.get('sitecity') or '').strip() or None,
+            'site_state':            (row.get('sitestate') or '').strip() or None,
+            'site_zip':              (row.get('sitezip') or '').strip() or None,
+            'principal_first_name':  (row.get('prnfirstn') or '').strip() or None,
+            'principal_last_name':   (row.get('prnlastn') or '').strip() or None,
+        }
+        principal_email = (row.get('email') or '').strip() or None
+        principal_phone = (row.get('phone') or '').strip() or None
         if site:
             site.site_name     = row['site_name'].strip()
             site.site_code     = row['site_code'].strip()
@@ -913,16 +964,24 @@ def _process_sites_rows(rows):
             site.site_acronyms = row['site_acronyms'].strip()
             site.site_address  = row['site_address'].strip()
             site.site_type     = row['site_type'].strip()
+            for attr, value in optional.items():
+                setattr(site, attr, value)
+            site.principal_email = principal_email
+            site.principal_phone = principal_phone
             updated += 1
         else:
-            db.session.add(Site(
+            site = Site(
                 site_name     = row['site_name'].strip(),
                 site_code     = row['site_code'].strip(),
                 site_cds      = row['site_cds'].strip(),
                 site_acronyms = row['site_acronyms'].strip(),
                 site_address  = row['site_address'].strip(),
                 site_type     = row['site_type'].strip(),
-            ))
+                **optional,
+            )
+            site.principal_email = principal_email
+            site.principal_phone = principal_phone
+            db.session.add(site)
             added += 1
     return added, updated
 
@@ -1825,8 +1884,15 @@ def add_site():
             site_code=form.site_code.data,
             site_cds=form.site_cds.data,
             site_address=form.site_address.data,
-            site_type=form.site_type.data 
+            site_type=form.site_type.data,
+            site_city=form.site_city.data or None,
+            site_state=form.site_state.data or None,
+            site_zip=form.site_zip.data or None,
+            principal_first_name=form.principal_first_name.data or None,
+            principal_last_name=form.principal_last_name.data or None,
         )
+        new_site.principal_email = form.principal_email.data or None
+        new_site.principal_phone = form.principal_phone.data or None
         db.session.add(new_site)
         db.session.commit()
         flash('Site added successfully!', 'success')
@@ -1862,7 +1928,14 @@ def edit_site(site_id):
             site.site_code == form.site_code.data and
             site.site_cds == form.site_cds.data and
             site.site_address == form.site_address.data and
-            site.site_type == form.site_type.data
+            site.site_type == form.site_type.data and
+            (site.site_city or '') == (form.site_city.data or '') and
+            (site.site_state or '') == (form.site_state.data or '') and
+            (site.site_zip or '') == (form.site_zip.data or '') and
+            (site.principal_first_name or '') == (form.principal_first_name.data or '') and
+            (site.principal_last_name or '') == (form.principal_last_name.data or '') and
+            (site.principal_email or '') == (form.principal_email.data or '') and
+            (site.principal_phone or '') == (form.principal_phone.data or '')
         ):
             flash('No changes were made.', 'info')
             return render_template('edit_site.html', form=form, site=site,
@@ -1873,6 +1946,13 @@ def edit_site(site_id):
         site.site_cds = form.site_cds.data
         site.site_address = form.site_address.data
         site.site_type = form.site_type.data
+        site.site_city = form.site_city.data or None
+        site.site_state = form.site_state.data or None
+        site.site_zip = form.site_zip.data or None
+        site.principal_first_name = form.principal_first_name.data or None
+        site.principal_last_name = form.principal_last_name.data or None
+        site.principal_email = form.principal_email.data or None
+        site.principal_phone = form.principal_phone.data or None
         db.session.commit()
         flash('Site updated successfully!', 'success')
         return redirect(url_for('routes.sites'))
@@ -2106,6 +2186,7 @@ _DEVICE_TRACKED_FIELDS = [
     ('in_repair',       'In Repair'),
     ('return_at',       'Return Date'),
     ('chkout_at',       'Check Out Date'),
+    ('expiration_date', 'Expiration Date'),
     ('device_tag',      'Device Tag'),
     ('serial_num',      'Serial Number'),
     ('brand_name',      'Brand'),
@@ -2129,7 +2210,7 @@ def _device_field_label(attr, value):
         return c.category_name if c else f'Category #{value}'
     if attr == 'in_repair':
         return 'Yes' if value else 'No'
-    if attr in ('return_at', 'chkout_at'):
+    if attr in ('return_at', 'chkout_at', 'expiration_date'):
         if not value:
             return '—'
         return value.strftime('%m/%d/%Y') if hasattr(value, 'strftime') else str(value)
@@ -2199,7 +2280,8 @@ def add_device():
             assigned_to_id=form.assigned_to_id.data or None,
             comments=form.comments.data,
             user_id=current_user.id,
-            return_at=None  # Ensure return date is empty
+            return_at=None,  # Ensure return date is empty
+            expiration_date=form.expiration_date.data or None
         )
         db.session.add(new_device)
         db.session.commit()
@@ -2253,6 +2335,7 @@ def edit_device(device_id):
         device.assigned_to_id = form.assigned_to_id.data if form.assigned_to_id.data != 0 else None
         device.chkout_at = form.chkout_at.data
         device.return_at = form.return_at.data
+        device.expiration_date = form.expiration_date.data or None
 
         new_in_repair = form.in_repair.data
         if new_in_repair and not device.in_repair:
@@ -2285,6 +2368,47 @@ def add_device_comment(device_id):
         db.session.commit()
         flash('Comment added.', 'success')
     return redirect(url_for('routes.edit_device', device_id=device_id))
+
+
+# ****************** Repair Issues (transfer list on Edit Device) ****************
+@routes_blueprint.route('/device/<int:device_id>/issues/add', methods=['POST'])
+@login_required
+def add_device_issue(device_id):
+    if not (current_user.is_admin or current_user.is_tech_role):
+        abort(403)
+    db.get_or_404(Device, device_id)
+    description = request.form.get('description', '').strip()
+    if not description:
+        return jsonify(success=False, message='Please enter a description.'), 400
+    issue = DeviceIssue(device_id=device_id, description=description, created_by_id=current_user.id)
+    db.session.add(issue)
+    db.session.commit()
+    return jsonify(success=True, issue={'id': issue.id, 'description': issue.description})
+
+
+@routes_blueprint.route('/device/<int:device_id>/issues/move', methods=['POST'])
+@login_required
+def move_device_issues(device_id):
+    if not (current_user.is_admin or current_user.is_tech_role):
+        abort(403)
+    db.get_or_404(Device, device_id)
+    status = request.form.get('status')
+    if status not in ('open', 'fixed'):
+        return jsonify(success=False, message='Invalid status.'), 400
+    ids = request.form.getlist('issue_ids')
+    if not ids:
+        return jsonify(success=False, message='No issues selected.'), 400
+    issues = DeviceIssue.query.filter(DeviceIssue.device_id == device_id, DeviceIssue.id.in_(ids)).all()
+    for issue in issues:
+        issue.status = status
+        if status == 'fixed':
+            issue.resolved_at = datetime.now(timezone.utc)
+            issue.resolved_by_id = current_user.id
+        else:
+            issue.resolved_at = None
+            issue.resolved_by_id = None
+    db.session.commit()
+    return jsonify(success=True, moved=[i.id for i in issues])
 
 
 @routes_blueprint.route('/delete_device/<int:device_id>', methods=['POST'])
@@ -2865,7 +2989,8 @@ def bulk_upload_devices():
                                current_page_name='Bulk Upload Devices',
                                current_path=request.path)
 
-    VALID_CONDITIONS = {'New', 'Used', 'Broken Screen', 'Damaged Keyboard', 'Not Charging', 'Water Damaged', 'Not Turning On', 'Other'}
+    # Must match DeviceForm.device_condition choices in forms.py (the values stored on Device.device_condition).
+    VALID_CONDITIONS = {'new', 'good', 'broken_screen', 'damaged_keyboard', 'not_charging', 'water_damaged', 'lost'}
     errors = []
     devices_added = 0
     devices_updated = 0
@@ -2917,6 +3042,14 @@ def bulk_upload_devices():
                 except ValueError:
                     row_errors.append("Invalid return_at format. Use YYYY-MM-DD.")
 
+            # Parse expiration_date (optional)
+            expiration_date = None
+            if row.get('expiration_date', '').strip():
+                try:
+                    expiration_date = datetime.strptime(row['expiration_date'].strip(), '%Y-%m-%d').date()
+                except ValueError:
+                    row_errors.append("Invalid expiration_date format. Use YYYY-MM-DD.")
+
             if row_errors:
                 errors.append({'row': row_num, 'serial': row.get('serial_num', 'N/A'), 'reasons': row_errors})
                 continue
@@ -2932,6 +3065,7 @@ def bulk_upload_devices():
                 existing_device.device_tag = row.get('device_tag', '').strip() or existing_device.device_tag
                 existing_device.assigned_to_id = patron_id
                 existing_device.return_at = return_at
+                existing_device.expiration_date = expiration_date
                 existing_device.comments = row.get('comments', '').strip() or existing_device.comments
                 existing_device.updated_at = datetime.now(timezone.utc)
                 devices_updated += 1
@@ -2946,6 +3080,7 @@ def bulk_upload_devices():
                     site_id=site.id,
                     assigned_to_id=patron_id,
                     return_at=return_at,
+                    expiration_date=expiration_date,
                     comments=row.get('comments', '').strip() or None,
                     user_id=current_user.id
                 )

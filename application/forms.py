@@ -40,6 +40,13 @@ class SiteForm(FlaskForm):
     site_type = SelectField('Site Type:',
         choices=[('Elementary School', 'Elementary School'), ('Middle School', 'Middle School'), ('High School', 'High School'), ('District Office', 'District Office')],
         validators=[DataRequired()]    )
+    site_city = StringField('City:', validators=[Optional()])
+    site_state = StringField('State:', validators=[Optional()])
+    site_zip = StringField('Zip Code:', validators=[Optional()])
+    principal_first_name = StringField('Principal First Name:', validators=[Optional()])
+    principal_last_name = StringField('Principal Last Name:', validators=[Optional()])
+    principal_email = StringField('Principal Email:', validators=[Optional(), Email()])
+    principal_phone = StringField('Principal Phone:', validators=[Optional()])
     submit = SubmitField('Save Site')
 
 
@@ -101,13 +108,12 @@ class DeviceForm(FlaskForm):
     brand_name = StringField('Brand Name', validators=[DataRequired(), Length(max=100)])
     model_name = StringField('Model Name', validators=[DataRequired(), Length(max=100)])
     # Loan status choices
-    device_condition = SelectField('Device Condition', choices=[('new', 'New'),('good', 'Good'), 
-                        ('broken_screen', 'Broken Screen'), ('damaged_keyboard', 'Damage Keyboard'), 
-                        ('not_charging', 'Not Charging'),('water_damaged', 'Water Damaged'), ('lost', 'Lost Device')], validators=[DataRequired()])
+    device_condition = SelectField('Device Condition', choices=[('new', 'New'),('used', 'Used'),('damaged', 'Damaged'),('refurbished', 'Refurbished')], validators=[DataRequired()])
     site_id = SelectField('Site', coerce=int, validators=[DataRequired()])
     assigned_to_id = SelectField('Assigned To', coerce=int, choices=[], validate_choice=False)
     return_at = DateField('Return Date', validators=[Optional()])
     chkout_at = DateField('Check Out Date', validators=[Optional()])
+    expiration_date = DateField('Expiration Date', validators=[Optional()])
     comments = TextAreaField('Comments')
     in_repair = BooleanField('Currently Repairing')
 

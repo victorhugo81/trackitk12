@@ -163,6 +163,33 @@ textarea:focus-visible,
 
 spacer { height: 1rem; display: block; }
 
+.d-flex { 
+  display: flex !important; 
+  align-items: center !important;
+  margin-bottom: 0.25rem !important;}
+
+/* ==========================================================================
+   MOTION — restrained entrance animations, disabled for reduced-motion users
+   ========================================================================== */
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes page-fade-in {
+    from { opacity: 0; transform: translateY(6px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes toast-slide-in {
+    from { opacity: 0; transform: translateX(16px); }
+    to   { opacity: 1; transform: translateX(0); }
+  }
+
+  main#content > * { animation: page-fade-in 0.35s ease both; }
+
+  .alert-container-box .alert { animation: toast-slide-in 0.25s ease both; }
+
+  .modal.fade .modal-dialog { transition: transform 0.2s ease-out, opacity 0.2s ease-out; transform: scale(0.96) translateY(-8px); }
+  .modal.show .modal-dialog { transform: scale(1) translateY(0); }
+}
+
 /* ==========================================================================
    TYPOGRAPHY
    ========================================================================== */
@@ -326,11 +353,13 @@ a.user-welcome:hover { color: var(--color-primary); text-decoration: none; }
 .btn:active, .btn:active:focus, .btn:active:hover { transform: translateY(0); opacity: 0.92; }
 .btn:disabled, .btn.disabled { transform: none; opacity: 0.55; cursor: not-allowed; }
 
+
 .btn .material-symbols-rounded {
   vertical-align: middle;
   margin-top: -1px; margin-bottom: -1px;
   font-size: 1.1rem;
   display: inline-block;
+  color: var(--color-text-muted);
 }
 
 .btn.btn-link { border-color: transparent; box-shadow: none; font-weight: 600; color: var(--color-primary); padding-left: 0.25rem; padding-right: 0.25rem; }
@@ -346,7 +375,7 @@ a.user-welcome:hover { color: var(--color-primary); text-decoration: none; }
 
 /* --- Primary (brand) --- */
 .btn-primary, .btn.bg-gradient-primary, .btn.bg-gradient-main {
-  color: #fff;
+  color: #fff !important;
   background-color: var(--color-primary);
   border-color: var(--color-primary-border);
 }
@@ -502,9 +531,11 @@ a.user-welcome:hover { color: var(--color-primary); text-decoration: none; }
   padding: 0 !important;
   margin: 0;
   border: 1px solid var(--color-border);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 }
-.small-cards-dashboard:hover { border-color: var(--color-border-strong); box-shadow: var(--shadow-xs); }
+.small-cards-dashboard:hover { border-color: var(--color-border-strong); box-shadow: var(--shadow-sm); transform: translateY(-2px); }
+.small-cards-dashboard .icon-shape { transition: transform 0.2s ease; }
+.small-cards-dashboard:hover .icon-shape { transform: scale(1.08); }
 
 /* ---- Page / section header banner ----
    Applies to every ".bg-gradient-main" block header across the app
@@ -522,8 +553,11 @@ h3.bg-gradient-main {
   box-shadow: none;
   border-radius: var(--radius-lg);
   padding: 0.85rem 1.25rem;
-  margin: 0 0 1.25rem;
+  width: 100%;
+  display: block;
+  box-sizing: border-box;
 }
+
 .custom-title-card .text-white,
 .bg-gradient-main.shadow-dark.border-radius-lg .text-white,
 h3.bg-gradient-main .text-white,
@@ -619,8 +653,8 @@ h3.bg-gradient-main.text-white {
   --bs-table-striped-bg: var(--color-surface-alt);
   --bs-table-active-color: var(--color-text);
   --bs-table-active-bg: var(--color-primary-subtle);
-  --bs-table-hover-color: var(--color-text);
-  --bs-table-hover-bg: var(--color-primary-subtle);
+  --bs-table-hover-color: #fff;
+  --bs-table-hover-bg: var(--color-primary);
   width: 100%;
   margin: 0 0 1rem;
   vertical-align: middle;
@@ -1008,6 +1042,19 @@ hr.horizontal.dark { background-color: var(--color-border-strong); }
   margin: 0;
 }
 
+/* This bar has no working Bootstrap toggler wired to #navbar (the real
+   mobile menu is the separate .mobile-menu-toggle/#menu mechanism below),
+   so Bootstrap's default "collapse hidden below the lg breakpoint" behavior
+   just hides the whole bar — hamburger button included — on any screen
+   narrower than 992px. Force it visible at every width instead. */
+.navbar-main .navbar-collapse { display: flex !important; }
+
+@media (max-width: 1024px) {
+  /* Hide the desktop "Hello, user" block once the mobile brand+hamburger
+     row (.mobileOnly) takes over, so the two don't crowd the same row. */
+  .navbar-main .navbar-collapse > .navbar-nav { display: none !important; }
+}
+
 .navbar-toggler .navbar-toggler-icon { background-image: none; }
 .navbar-toggler .navbar-toggler-icon .navbar-toggler-bar {
   display: block; position: relative;
@@ -1097,8 +1144,8 @@ hr.horizontal.dark { background-color: var(--color-border-strong); }
 }
 .sidenav-footer .btn-outline-dark:hover { color: #fff !important; border-color: rgba(255,255,255,0.5) !important; background: rgba(255,255,255,0.08) !important; }
 
-@media (min-width: 1200px) {
-  .sidenav.fixed-start + .main-content { margin-left: 15rem; }
+@media (min-width: 1025px) {
+  .sidenav.fixed-start ~ .main-content { margin-left: 15rem; }
 }
 
 .main-content { padding: 0 1.5rem 2rem; }
@@ -1111,16 +1158,51 @@ hr.horizontal.dark { background-color: var(--color-border-strong); }
 .mobileOnly { display: none !important; }
 
 @media (max-width: 1024px) {
-  .sidenav { display: none; }
+  /* The sidebar itself becomes the mobile nav — a slide-in drawer over a
+     backdrop — instead of swapping to a separate, duplicated link list. */
+  .sidenav {
+    transform: translateX(-100%);
+    transition: transform 0.35s cubic-bezier(0.77,0.2,0.05,1);
+    box-shadow: var(--shadow-lg);
+  }
+  .sidenav.mobile-open { transform: translateX(0); }
   .main-content { margin-left: 0 !important; }
   .mobileOnly { display: block !important; }
 
-  #menuToggle { display: flex; flex-direction: column; position: relative; z-index: 6; user-select: none; }
+  /* The top bar already shows a brand logo, so don't repeat it in the
+     drawer's own header. */
+  .sidenav-header { display: none; }
+  /* Without the header, only the footer needs reserving (was 160px for
+     header + footer combined) — otherwise this leaves a blank gap at the
+     bottom of the drawer. */
+  .navbar-vertical.navbar-expand-xs .navbar-collapse { height: calc(100vh - 80px); }
+
+  /* Center the remaining top-bar logo on the page instead of it sitting in
+     the leftover space next to the hamburger button. A 3-column grid
+     (spacer / logo / button) keeps the logo centered on the full bar width
+     regardless of the button's own width — no absolute-positioning math
+     that depends on which element ends up as the nearest positioned
+     ancestor. The row itself stacks normally (z-index:auto) so the open
+     drawer (1030) renders over the logo instead of poking through on top
+     of it — only the toggle button is raised above the sidenav (1030) and
+     its backdrop (1025), so it stays clickable to close the drawer again. */
+  #menuToggle {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    width: 100%;
+    user-select: none;
+  }
+  #menuToggle .mobile-toggle-spacer { grid-column: 1; }
+  #menuToggle .navbar-brand { grid-column: 2; justify-self: center; margin: 0; }
+  #menuToggle .mobile-menu-toggle { grid-column: 3; justify-self: end; }
 
   .mobile-menu-toggle {
     display: flex; flex-direction: column; justify-content: center; gap: 5px;
     width: 40px; height: 36px; padding: 4px 6px;
-    background: none; border: none; cursor: pointer; z-index: 7;
+    margin-top:-35px;
+    background: none; border: none; cursor: pointer;
+    position: relative; z-index: 1035;
   }
   .mobile-menu-toggle span {
     display: block; width: 26px; height: 2px;
@@ -1134,21 +1216,23 @@ hr.horizontal.dark { background-color: var(--color-border-strong); }
   #menuToggle.is-open .mobile-menu-toggle span:nth-child(2) { opacity: 0; transform: rotate(0deg) scale(0.2); }
   #menuToggle.is-open .mobile-menu-toggle span:last-child { transform: rotate(-45deg) translate(0, -1px); }
 
-  #menu {
-    z-index: 1040; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-    box-shadow: var(--shadow-lg);
-    padding: 5.5rem 2rem 2rem;
-    background-color: #fff;
-    transform-origin: 0% 0%;
-    transform: translate(-100%, 0);
-    transition: transform 0.4s cubic-bezier(0.77,0.2,0.05,1);
-    overflow-y: auto;
+  .sidenav-backdrop {
+    display: block;
+    position: fixed; inset: 0;
+    background-color: rgba(0,0,0,0.5);
+    z-index: 1025;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.35s ease, visibility 0.35s ease;
   }
-  #menu li { list-style: none; font-size: 1.15rem; text-align: left; color: var(--color-text); border-bottom: 1px solid var(--color-border); }
-  #menu li a { display: block; padding: 0.85rem 0; color: var(--color-text); font-weight: 500; }
-  #menu li a.active { color: var(--color-primary); font-weight: 700; }
-  #menuToggle.is-open #menu { transform: translate(0, 0); }
+  .sidenav-backdrop.show { opacity: 1; visibility: visible; }
 }
+
+@media (min-width: 1025px) {
+  .sidenav-backdrop { display: none; }
+}
+
+body.sidenav-locked { overflow: hidden; }
 
 /* ==========================================================================
    LOGIN PAGE — calm, centered, single card
@@ -1259,6 +1343,7 @@ hr.horizontal.dark { background-color: var(--color-border-strong); }
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 .drop-file-upload:hover { border-color: var(--color-primary); background-color: var(--color-primary-subtle); }
+.drop-file-upload > .material-symbols-rounded { font-size: 3rem; color: var(--color-text-subtle); }
 
 /* ==========================================================================
    DEVICE ROW STATUS INDICATORS
@@ -1299,7 +1384,26 @@ hr.horizontal.dark { background-color: var(--color-border-strong); }
    TABLE ACTION BUTTONS
    ========================================================================== */
 
-.table-highlight-row:hover { background-color: var(--color-primary-subtle) !important; }
+.table tbody tr:hover { background-color: var(--color-primary) !important; }
+/* Bootstrap paints striping as an inset box-shadow on each cell (not a
+   background-color on the row), which sits in front of the row's own
+   background — so on striped tables the line above never showed on odd
+   rows. Setting the same --bs-table-bg-state variable Bootstrap's own
+   .table-hover rule uses gives hover top priority over the stripe shadow. */
+.table > tbody > tr:hover > * {
+  --bs-table-color-state: var(--bs-table-hover-color);
+  --bs-table-bg-state: var(--bs-table-hover-bg);
+}
+.table tbody tr:hover td,
+.table tbody tr:hover h6,
+.table tbody tr:hover a,
+.table tbody tr:hover .text-xs,
+.table tbody tr:hover .text-xxs,
+.table tbody tr:hover .text-sm,
+.table tbody tr:hover .text-muted,
+.table tbody tr:hover .text-secondary {
+  color: #fff !important;
+}
 
 .table-button-edit {
   font-weight: 600; font-size: 0.8rem;
@@ -1309,7 +1413,12 @@ hr.horizontal.dark { background-color: var(--color-border-strong); }
   border-radius: var(--radius-md);
   transition: var(--transition-fast);
 }
-.table-button-edit:hover { background-color: var(--color-primary); border-color: var(--color-primary-border); color: #fff; }
+.table-button-edit:hover {   font-weight: 600; font-size: 0.8rem;
+  background-color: #ffffff !important;
+  border: 1.5px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  transition: var(--transition-fast);
+}
 
 .table-button-delete {
   font-weight: 600; font-size: 0.8rem;
@@ -1319,7 +1428,12 @@ hr.horizontal.dark { background-color: var(--color-border-strong); }
   border-radius: var(--radius-md);
   transition: var(--transition-fast);
 }
-.table-button-delete:hover { background-color: var(--color-danger); border-color: #7c1a15; color: #fff; }
+.table-button-delete:hover {   font-weight: 600; font-size: 0.8rem;
+  background-color: #7c1a15;
+  border: 1.5px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  transition: var(--transition-fast);
+}
 
 .add-table-button {
   background-color: var(--color-primary);
@@ -1389,6 +1503,57 @@ select.form-select-box.form-select:focus { border-color: var(--color-primary); b
   transition: var(--transition-base);
 }
 .reset-button-box:hover { background-color: var(--color-surface-alt); color: var(--color-text); border-color: var(--color-text-subtle); }
+
+/* ==========================================================================
+   REPAIR ISSUES — TRANSFER LIST
+   ========================================================================== */
+
+.transfer-panel { display: flex; flex-direction: column; height: 100%; }
+
+.transfer-list-box {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  max-height: 320px;
+  min-height: 180px;
+  overflow-y: auto;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  flex: 1;
+}
+.transfer-list-box .transfer-item {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.6rem 0.9rem;
+  font-size: var(--text-small);
+  border-bottom: 1px solid var(--color-border);
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+.transfer-list-box .transfer-item:last-child { border-bottom: none; }
+.transfer-list-box .transfer-item:hover { background-color: var(--color-surface-alt); }
+.transfer-list-box .transfer-item.selected { background-color: var(--color-primary-subtle); }
+.transfer-list-box .transfer-item .form-check-input { margin: 0; pointer-events: none; flex-shrink: 0; }
+.transfer-list-box .transfer-item span { min-width: 0; overflow-wrap: anywhere; }
+.transfer-list-box .transfer-empty {
+  padding: 1.5rem 0.9rem;
+  text-align: center;
+  color: var(--color-text-subtle);
+  font-size: var(--text-small);
+  cursor: default;
+}
+
+.transfer-controls { gap: 0.5rem; }
+.transfer-controls .btn {
+  width: 42px; height: 42px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+}
+
+@media (max-width: 767.98px) {
+  .transfer-controls { flex-direction: row !important; justify-content: center; margin: 0.75rem 0; }
+}
 
 /* ==========================================================================
    RESPONSIVE

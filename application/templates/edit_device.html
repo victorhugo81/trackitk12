@@ -7,7 +7,7 @@
             <div class="card-header p-0 position-relative mt-n4 mx-3 z-index-2">
 
                 <div class="bg-gradient-main shadow-dark border-radius-lg pt-4 pb-3">
-                    <h1 class="text-white text-capitalize ps-3">Edit Device</h1>
+                    <h2 class="text-white text-capitalize ps-3">Edit Device</h2>
                 </div>
 
             </div>
@@ -15,7 +15,7 @@
                 <form method="POST">
                     {{ form.hidden_tag() }}
 
-<div class="col-12 d-flex justify-content-between align-items-center sticky-top bg-white py-2 mb-4 border-bottom">
+<div class="col-12 d-flex flex-wrap justify-content-between align-items-center gap-2 sticky-top bg-white py-2 mb-4 border-bottom">
 
     <div class="form-check d-flex align-items-center gap-2">
         {{ form.in_repair(class="form-check-input") }}
@@ -64,14 +64,51 @@
                             {{ form.device_tag(class="form-control") }}
                         </div>
                         <div class="col-12 col-sm-6 col-lg-4">
+                            {{ form.expiration_date.label(class="form-label") }}
+                            {{ form.expiration_date(class="form-control") }}
+                        </div>
+                        <div class="col-12 col-sm-6 col-lg-4">
                             {{ form.device_condition.label(class="form-label") }}
                             {{ form.device_condition(class="form-select text-capitalize") }}
                         </div>
                     </div>
 
-                    <!-- Section: Assignment -->
-                    <p class="text-uppercase text-sm text-muted fw-bold mb-2 mt-8 my-5">Assignment</p>
-                    <hr class="mt-0 mb-3">
+                    <!-- Tabs: Assignment / Repair Comments / Change History -->
+                    <ul class="nav nav-tabs mt-5 mb-4" id="deviceTabs" role="tablist">
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link active" id="assignment-tab" data-bs-toggle="tab" data-bs-target="#assignment-pane"
+                                    type="button" role="tab" aria-controls="assignment-pane" aria-selected="true">
+                                <i class="material-symbols-rounded position-relative me-1" style="font-size:1rem; vertical-align:middle;">assignment_ind</i>
+                                Assignment
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link" id="repair-tab" data-bs-toggle="tab" data-bs-target="#repair-pane"
+                                    type="button" role="tab" aria-controls="repair-pane" aria-selected="false">
+                                <i class="material-symbols-rounded position-relative me-1" style="font-size:1rem; vertical-align:middle;">build</i>
+                                Repair Comments
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link" id="issues-tab" data-bs-toggle="tab" data-bs-target="#issues-pane"
+                                    type="button" role="tab" aria-controls="issues-pane" aria-selected="false">
+                                <i class="material-symbols-rounded position-relative me-1" style="font-size:1rem; vertical-align:middle;">report</i>
+                                Repair Issues
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link" id="history-tab" data-bs-toggle="tab" data-bs-target="#history-pane"
+                                    type="button" role="tab" aria-controls="history-pane" aria-selected="false">
+                                <i class="material-symbols-rounded position-relative me-1" style="font-size:1rem; vertical-align:middle;">history</i>
+                                Change History
+                            </button>
+                        </li>
+                    </ul>
+
+                    <div class="tab-content" id="deviceTabsContent">
+
+                        <!-- Assignment -->
+                        <div class="tab-pane fade show active" id="assignment-pane" role="tabpanel" aria-labelledby="assignment-tab">
                     <div class="row g-3">
                         <div class="col-12 col-sm-6">
                             {{ form.site_id.label(class="form-label") }}
@@ -80,13 +117,18 @@
                         <div class="col-12 col-sm-6">
                             {{ form.assigned_to_id.label(class="form-label") }}
                             <input type="hidden" name="assigned_to_id" id="assigned_to_id"
-                                   value="{{ device.assigned_to_id or 0 }}">
+                                   value="{{ 0 if device.return_at else (device.assigned_to_id or 0) }}">
                             <div class="d-flex gap-2 align-items-center">
                                 <input type="text" id="assigned_to_display" class="read-only form-control text-capitalize" readonly
-                                       value="{{ device.assigned_to.get_patron_name() if device.assigned_to else 'Unassigned' }}">
+                                       value="{{ device.assigned_to.get_patron_name() if device.assigned_to and not device.return_at else 'Unassigned' }}">
                                 <button type="button" class="btn bg-gradient-main shadow-dark" data-bs-toggle="modal" data-bs-target="#assignPatronModal" title="Search patron">
                                     <i class="material-symbols-rounded text-lg">person_search</i>
                                 </button>
+                                {% if device.assigned_to and not device.return_at %}
+                                <a href="{{ url_for('routes.patron_details', patron_id=device.assigned_to.id) }}" class="btn btn-outline-secondary" title="View patron">
+                                    <i class="material-symbols-rounded text-lg">open_in_new</i>
+                                </a>
+                                {% endif %}
                             </div>
                         </div>
                         <div class="col-12 col-sm-6">
@@ -98,29 +140,23 @@
                             {{ form.chkout_at(class="form-control", type="date", value=device.chkout_at.strftime('%Y-%m-%d') if device.chkout_at else '') }}
                         </div>
                     </div>
-                </form>
+                        </div>
 
-
-                
-                <!-- Section: Repair Comments -->
-                <p class="text-uppercase text-sm text-muted fw-bold mb-2 mt-8 my-5">Repair Comments</p>
-                <hr class="mt-0 mb-3">
+                        <!-- Repair Comments -->
+                        <div class="tab-pane fade" id="repair-pane" role="tabpanel" aria-labelledby="repair-tab">
 
 <div class="row g-4">
     <div class="col-lg-11 mx-auto">
         <div class="p-3 position-relative">
-            <form method="POST" action="{{ url_for('routes.add_device_comment', device_id=device.id) }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <div class="input-group mb-3">
-                    <input name="content" class="form-control" placeholder="Add a repair comment...">
-                    <button type="submit" class="btn bg-gradient-main">
-                        Post<br>Comment
-                    </button>
-                </div>
-            </form>
+            <div class="input-group mb-3">
+                <input type="text" id="repairCommentInput" class="form-control" placeholder="Add a repair comment...">
+                <button type="button" id="postRepairCommentBtn" class="btn bg-gradient-main">
+                    Post<br>Comment
+                </button>
+            </div>
 
             <div class="border rounded-3 p-3 position-relative">
-            <button class="scroll-btn scroll-up btn btn-sm btn-light">▲</button>
+            <button type="button" class="scroll-btn scroll-up btn btn-sm btn-light">▲</button>
             <div id="commentsBox" style="max-height:300px; padding:15px 25px; overflow-y:auto;">
                 {% for c in device.repair_comments %}
                 <div class="border-start border-3 ps-3 mb-3">
@@ -135,50 +171,86 @@
                 <p class="text-sm text-muted">No repair comments yet.</p>
                 {% endfor %}
             </div>
-            <button class="scroll-btn scroll-down btn btn-sm btn-light">▼</button>
+            <button type="button" class="scroll-btn scroll-down btn btn-sm btn-light">▼</button>
             </div>  
         </div>
 
     </div>
 </div>
+                        </div>
 
+                        <!-- Repair Issues -->
+                        <div class="tab-pane fade" id="issues-pane" role="tabpanel" aria-labelledby="issues-tab"
+                             data-device-id="{{ device.id }}" data-csrf="{{ csrf_token() }}">
+                        <div class="row g-2 mb-3">
+                            <div class="col-12 col-sm-8 col-lg-6">
+                                <select id="newIssueInput" class="form-select">
+                                    <option value="" selected disabled>Select an issue...</option>
+                                    <option>Cracked or broken screen</option>
+                                    <option>Battery not holding a charge</option>
+                                    <option>Won't power on</option>
+                                    <option>Keyboard not working</option>
+                                    <option>Charging port damaged</option>
+                                    <option>Water damage</option>
+                                    <option>Trackpad not working</option>
+                                    <option>Speaker/audio not working</option>
+                                    <option>Camera not working</option>
+                                    <option>Screen flickering</option>
+                                    <option>Overheating</option>
+                                    <option>Software/OS issue</option>
+                                    <option>Other</option>
+                                </select>
+                            </div>
+                            <div class="col-12 col-sm-4 col-lg-3">
+                                <button type="button" id="addIssueBtn" class="btn bg-gradient-main w-100">Add Issue</button>
+                            </div>
+                        </div>
+                        <div class="row g-3 align-items-stretch">
+                            <div class="col-12 col-md-5">
+                                <div class="transfer-panel">
+                                    <p class="text-uppercase text-xxs text-muted fw-bold mb-2">Device Issues</p>
+                                    <ul class="transfer-list-box" id="openIssuesList" data-status="open">
+                                        {% for issue in device.issues if issue.status == 'open' %}
+                                        <li class="transfer-item" data-issue-id="{{ issue.id }}">
+                                            <input type="checkbox" class="form-check-input">
+                                            <span>{{ issue.description }}</span>
+                                        </li>
+                                        {% endfor %}
+                                        <li class="transfer-empty" {% if device.issues|selectattr('status', 'equalto', 'open')|list %}style="display:none;"{% endif %}>No open issues.</li>
+                                    </ul>
+                                </div>
+                            </div>
+                            <div class="col-12 col-md-2 d-flex flex-row flex-md-column justify-content-center align-items-center transfer-controls">
+                                <button type="button" id="moveToFixedBtn" class="btn btn-outline-secondary" title="Mark selected as fixed" aria-label="Move selected issues to Fixed Issues">
+                                    <i class="material-symbols-rounded">arrow_forward</i>
+                                </button>
+                                <button type="button" id="moveToOpenBtn" class="btn btn-outline-secondary" title="Reopen selected" aria-label="Move selected issues back to Device Issues">
+                                    <i class="material-symbols-rounded">arrow_back</i>
+                                </button>
+                            </div>
+                            <div class="col-12 col-md-5">
+                                <div class="transfer-panel">
+                                    <p class="text-uppercase text-xxs text-muted fw-bold mb-2">Fixed Issues</p>
+                                    <ul class="transfer-list-box" id="fixedIssuesList" data-status="fixed">
+                                        {% for issue in device.issues if issue.status == 'fixed' %}
+                                        <li class="transfer-item" data-issue-id="{{ issue.id }}">
+                                            <input type="checkbox" class="form-check-input">
+                                            <span>{{ issue.description }}</span>
+                                        </li>
+                                        {% endfor %}
+                                        <li class="transfer-empty" {% if device.issues|selectattr('status', 'equalto', 'fixed')|list %}style="display:none;"{% endif %}>No fixed issues.</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                        </div>
 
-
-<script nonce="{{ csp_nonce }}">
-    document.querySelectorAll('.local-time').forEach(el => {
-        const d = new Date(el.dataset.utc);
-        el.textContent = d.toLocaleString('en-US', {
-            month: '2-digit', day: '2-digit', year: 'numeric',
-            hour: '2-digit', minute: '2-digit'
-        });
-    });
-
-
-
-
-
-    const box = document.getElementById("commentsBox");
-
-document.querySelector(".scroll-up").onclick = () => {
-    box.scrollBy({ top: -100, behavior: "smooth" });
-};
-
-document.querySelector(".scroll-down").onclick = () => {
-    box.scrollBy({ top: 100, behavior: "smooth" });
-};
-</script>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Section: Change History -->
-<p class="text-uppercase text-sm text-muted fw-bold mb-2 mt-5">Change History</p>
-<hr class="mt-0 mb-3">
+                        <!-- Change History -->
+                        <div class="tab-pane fade" id="history-pane" role="tabpanel" aria-labelledby="history-tab">
 <div class="row g-4">
     <div class="col-lg-11 mx-auto">
         <div class="border rounded-3 p-3 position-relative">
-            <button class="scroll-btn scroll-up-hist btn btn-sm btn-light">▲</button>
+            <button type="button" class="scroll-btn scroll-up-hist btn btn-sm btn-light">▲</button>
             <div id="historyBox" style="max-height:300px; padding:15px 25px; overflow-y:auto;">
                 {% for h in device.history %}
                 <div class="border-start border-3 ps-3 mb-3 {% if h.action == 'created' %}border-success{% else %}border-primary{% endif %}">
@@ -204,17 +276,165 @@ document.querySelector(".scroll-down").onclick = () => {
                 <p class="text-sm text-muted">No history yet.</p>
                 {% endfor %}
             </div>
-            <button class="scroll-btn scroll-down-hist btn btn-sm btn-light">▼</button>
+            <button type="button" class="scroll-btn scroll-down-hist btn btn-sm btn-light">▼</button>
+        </div>
+    </div>
+</div>
+                        </div>
+
+                    </div>
+                </form>
+            </div>
         </div>
     </div>
 </div>
 
 <script nonce="{{ csp_nonce }}">
-(function () {
+    document.querySelectorAll('.local-time').forEach(el => {
+        const d = new Date(el.dataset.utc);
+        el.textContent = d.toLocaleString('en-US', {
+            month: '2-digit', day: '2-digit', year: 'numeric',
+            hour: '2-digit', minute: '2-digit'
+        });
+    });
+
+    const box = document.getElementById("commentsBox");
+    document.querySelector(".scroll-up").onclick = () => {
+        box.scrollBy({ top: -100, behavior: "smooth" });
+    };
+    document.querySelector(".scroll-down").onclick = () => {
+        box.scrollBy({ top: 100, behavior: "smooth" });
+    };
+
     const hbox = document.getElementById('historyBox');
     document.querySelector('.scroll-up-hist').onclick   = () => hbox.scrollBy({ top: -100, behavior: 'smooth' });
     document.querySelector('.scroll-down-hist').onclick = () => hbox.scrollBy({ top: 100,  behavior: 'smooth' });
-})();
+
+    // Posting a repair comment can't be a nested <form> (it now lives inside
+    // the device-edit form as a tab pane), so it POSTs via fetch instead.
+    document.getElementById('postRepairCommentBtn').addEventListener('click', function () {
+        const input = document.getElementById('repairCommentInput');
+        const content = input.value.trim();
+        if (!content) return;
+
+        const btn = this;
+        btn.disabled = true;
+
+        const formData = new FormData();
+        formData.append('content', content);
+        formData.append('csrf_token', '{{ csrf_token() }}');
+
+        fetch('{{ url_for("routes.add_device_comment", device_id=device.id) }}', {
+            method: 'POST',
+            redirect: 'manual',
+            body: formData
+        })
+        .then(() => { window.location.reload(); })
+        .catch(() => {
+            btn.disabled = false;
+            alert('Could not post comment. Please try again.');
+        });
+    });
+
+    // Repair Issues transfer list
+    (function () {
+        const issuesPane = document.getElementById('issues-pane');
+        const openList = document.getElementById('openIssuesList');
+        const fixedList = document.getElementById('fixedIssuesList');
+        const addBtn = document.getElementById('addIssueBtn');
+        const newInput = document.getElementById('newIssueInput');
+        const toFixedBtn = document.getElementById('moveToFixedBtn');
+        const toOpenBtn = document.getElementById('moveToOpenBtn');
+        const csrfToken = issuesPane.dataset.csrf;
+        const deviceId = issuesPane.dataset.deviceId;
+
+        function updateEmptyState(list) {
+            const empty = list.querySelector('.transfer-empty');
+            const hasItems = list.querySelector('.transfer-item') !== null;
+            if (empty) empty.style.display = hasItems ? 'none' : '';
+        }
+
+        function toggleSelect(item) {
+            item.classList.toggle('selected');
+            const cb = item.querySelector('input[type="checkbox"]');
+            if (cb) cb.checked = item.classList.contains('selected');
+        }
+
+        [openList, fixedList].forEach(function (list) {
+            list.addEventListener('click', function (e) {
+                const item = e.target.closest('.transfer-item');
+                if (item) toggleSelect(item);
+            });
+        });
+
+        function moveSelected(fromList, toList, newStatus, btn) {
+            const selected = Array.from(fromList.querySelectorAll('.transfer-item.selected'));
+            if (!selected.length) return;
+
+            btn.disabled = true;
+            const formData = new FormData();
+            selected.forEach(function (item) { formData.append('issue_ids', item.dataset.issueId); });
+            formData.append('status', newStatus);
+            formData.append('csrf_token', csrfToken);
+
+            fetch(`/device/${deviceId}/issues/move`, { method: 'POST', body: formData })
+                .then(function (r) { return r.json(); })
+                .then(function (data) {
+                    if (data.success) {
+                        const emptyPlaceholder = toList.querySelector('.transfer-empty');
+                        selected.forEach(function (item) {
+                            item.classList.remove('selected');
+                            const cb = item.querySelector('input[type="checkbox"]');
+                            if (cb) cb.checked = false;
+                            toList.insertBefore(item, emptyPlaceholder);
+                        });
+                        updateEmptyState(fromList);
+                        updateEmptyState(toList);
+                    } else {
+                        alert(data.message || 'Could not move the selected issue(s).');
+                    }
+                })
+                .catch(function () { alert('Could not move the selected issue(s). Please try again.'); })
+                .finally(function () { btn.disabled = false; });
+        }
+
+        toFixedBtn.addEventListener('click', function () { moveSelected(openList, fixedList, 'fixed', toFixedBtn); });
+        toOpenBtn.addEventListener('click', function () { moveSelected(fixedList, openList, 'open', toOpenBtn); });
+
+        addBtn.addEventListener('click', function () {
+            const description = newInput.value.trim();
+            if (!description) return;
+
+            addBtn.disabled = true;
+            const formData = new FormData();
+            formData.append('description', description);
+            formData.append('csrf_token', csrfToken);
+
+            fetch(`/device/${deviceId}/issues/add`, { method: 'POST', body: formData })
+                .then(function (r) { return r.json(); })
+                .then(function (data) {
+                    if (data.success) {
+                        const li = document.createElement('li');
+                        li.className = 'transfer-item';
+                        li.dataset.issueId = data.issue.id;
+                        const cb = document.createElement('input');
+                        cb.type = 'checkbox';
+                        cb.className = 'form-check-input';
+                        const span = document.createElement('span');
+                        span.textContent = data.issue.description;
+                        li.appendChild(cb);
+                        li.appendChild(span);
+                        openList.insertBefore(li, openList.querySelector('.transfer-empty'));
+                        updateEmptyState(openList);
+                        newInput.value = '';
+                    } else {
+                        alert(data.message || 'Could not add the issue.');
+                    }
+                })
+                .catch(function () { alert('Could not add the issue. Please try again.'); })
+                .finally(function () { addBtn.disabled = false; });
+        });
+    })();
 </script>
 
 
@@ -282,6 +502,10 @@ document.querySelector(".scroll-down").onclick = () => {
             btn.addEventListener('click', function () {
                 assignedHidden.value = this.dataset.id;
                 assignedDisplay.value = this.dataset.name;
+                // Assigning a patron means the device is checked out again — clear
+                // any leftover return date so it isn't treated as already returned.
+                var returnAtInput = document.getElementById('return_at');
+                if (returnAtInput) returnAtInput.value = '';
                 bootstrap.Modal.getInstance(document.getElementById('assignPatronModal')).hide();
             });
         });

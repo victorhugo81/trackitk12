@@ -1,12 +1,47 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <title>Access Denied</title>
-</head>
-<body>
-    <h1>Forbidden Page</h1>
-    <p>You do not have the necessary permissions to access this page.</p>
-    <a href="{{ url_for('routes.index') }}">Home Page</a>
-</body>
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+    <title>Access Denied &mdash; TrackITk12</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}">
+    <link href="{{ url_for('static', filename='css/bootstrap.css') }}" rel="stylesheet">
+    <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet">
+  </head>
+  <body>
+    <section class="ftco-section" role="main">
+      <div class="container">
+        <div class="row justify-content-center">
+          <div class="col-md-8 col-lg-6 col-xl-5">
+            <div class="card text-center p-4 p-lg-5">
+              <div class="icon-shape icon-xl bg-gradient-danger mx-auto mb-4">
+                <i class="material-symbols-rounded" aria-hidden="true">lock</i>
+              </div>
+              <h1 class="h2 mb-2">Access Denied</h1>
+              <p class="text-muted mb-4">You do not have the necessary permissions to access this page.</p>
+              <a href="{{ url_for('routes.index') }}" class="btn bg-gradient-main">Return Home</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer" role="contentinfo">
+      <div class="container-fluid">
+        <div class="row justify-content-end">
+          <div class="col-12 text-end">
+            <div class="copyright text-sm text-muted">
+              <span class="font-weight-bold">TrackITk12</span>
+              &copy; <span id="copy-year"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </footer>
+
+    <script src="{{ url_for('static', filename='js/core/bootstrap.bundle.min.js') }}"></script>
+    <script nonce="{{ csp_nonce }}">
+      document.getElementById('copy-year').textContent = new Date().getFullYear();
+    </script>
+  </body>
 </html>

@@ -44,39 +44,50 @@
 })();
 </script>
 
-<!-- Mobile menu toggle -->
+<!-- Mobile menu toggle — opens the sidebar itself as a slide-in drawer -->
 <script nonce="{{ csp_nonce }}">
 (function () {
   const toggle = document.querySelector('.mobile-menu-toggle');
-  const wrapper = document.getElementById('menuToggle');
-  if (!toggle || !wrapper) return;
+  const iconWrapper = document.getElementById('menuToggle');
+  const sidenav = document.getElementById('sidenav-main');
+  const backdrop = document.getElementById('sidenavBackdrop');
+  if (!toggle || !iconWrapper || !sidenav || !backdrop) return;
 
   function openMenu() {
-    wrapper.classList.add('is-open');
+    iconWrapper.classList.add('is-open');
+    sidenav.classList.add('mobile-open');
+    backdrop.classList.add('show');
+    document.body.classList.add('sidenav-locked');
     toggle.setAttribute('aria-expanded', 'true');
     toggle.setAttribute('aria-label', 'Close navigation menu');
   }
 
   function closeMenu() {
-    wrapper.classList.remove('is-open');
+    iconWrapper.classList.remove('is-open');
+    sidenav.classList.remove('mobile-open');
+    backdrop.classList.remove('show');
+    document.body.classList.remove('sidenav-locked');
     toggle.setAttribute('aria-expanded', 'false');
     toggle.setAttribute('aria-label', 'Open navigation menu');
   }
 
   toggle.addEventListener('click', function () {
-    wrapper.classList.contains('is-open') ? closeMenu() : openMenu();
+    iconWrapper.classList.contains('is-open') ? closeMenu() : openMenu();
   });
 
   // Close on Escape key
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && wrapper.classList.contains('is-open')) {
+    if (e.key === 'Escape' && iconWrapper.classList.contains('is-open')) {
       closeMenu();
       toggle.focus();
     }
   });
 
-  // Close when a nav link is clicked
-  document.querySelectorAll('#menu a').forEach(function (link) {
+  // Close when tapping the backdrop
+  backdrop.addEventListener('click', closeMenu);
+
+  // Close when a sidebar nav link (or the Log Out button) is clicked
+  sidenav.querySelectorAll('a').forEach(function (link) {
     link.addEventListener('click', closeMenu);
   });
 })();
@@ -117,6 +128,19 @@
       if (!(el.tagName === 'INPUT' && el.type === 'hidden')) { anchor = el; break; }
     }
     anchor ? form.insertBefore(note, anchor) : form.appendChild(note);
+  });
+})();
+</script>
+
+<!-- Auto-submit filter/per-page selects (was inline onchange, blocked by CSP) -->
+<script nonce="{{ csp_nonce }}">
+(function () {
+  var main = document.getElementById('content');
+  if (!main) return;
+  main.querySelectorAll('select.auto-submit').forEach(function (select) {
+    select.addEventListener('change', function () {
+      if (this.form) this.form.submit();
+    });
   });
 })();
 </script>

@@ -33,7 +33,7 @@
                 <div class="row g-3">
                     <div class="col-12 col-sm-6 col-lg-4">
                   <label for="site_filter" class="filter-labels text-sm mb-0 text-capitalize">Filter By Site</label>
-                        <select name="site_filter" id="site_filter" class="form-select-box form-select" onchange="document.getElementById('filter-form').submit()">
+                        <select name="site_filter" id="site_filter" class="form-select-box form-select auto-submit">
                             <option value="">All Sites</option>
                             {% for site in sites %}
                             <option value="{{ site.id }}" {% if site_filter|int == site.id %}selected{% endif %}>
@@ -44,7 +44,7 @@
                     </div>
                     <div class="col-12 col-sm-6 col-lg-4">
                    <label for="role_filter" class="filter-labels text-sm mb-0 text-capitalize">Filter By Role</label>
-                        <select name="role_filter" id="role_filter" class="form-select-box form-select" onchange="document.getElementById('filter-form').submit()">
+                        <select name="role_filter" id="role_filter" class="form-select-box form-select auto-submit">
                             <option value="">All Roles</option>
                             {% for role in roles %}
                             <option value="{{ role.id }}" {% if request.args.get('role_filter', '')|int == role.id %}selected{% endif %}>
@@ -55,7 +55,7 @@
                     </div>
                     <div class="col-12 col-sm-6 col-lg-4">
                           <label for="grade_filter" class="filter-labels text-sm mb-0 text-capitalize">Filter By Grade</label>
-                        <select name="grade_filter" id="grade_filter" class="form-select-box form-select" onchange="document.getElementById('filter-form').submit()">
+                        <select name="grade_filter" id="grade_filter" class="form-select-box form-select auto-submit">
                             <option value="">All Grades</option>
                             <option value="KN" {% if request.args.get('grade_filter') == 'KN' %}selected{% endif %}>Kindergarten</option>
                             <option value="1" {% if request.args.get('grade_filter') == '1' %}selected{% endif %}>1st Grade</option>
@@ -74,7 +74,7 @@
                     </div>
                     <div class="col-12 col-sm-6 col-lg-4">
                         <label for="status_filter" class="filter-labels text-sm mb-0 text-capitalize">Filter By Status</label>
-                        <select name="status_filter" id="status_filter" class="form-select-box form-select" onchange="document.getElementById('filter-form').submit()">
+                        <select name="status_filter" id="status_filter" class="form-select-box form-select auto-submit">
                             <option value="">All Statuses</option>
                             <option value="Active" {% if request.args.get('status_filter') == 'Active' %}selected{% endif %}>Active</option>
                             <option value="Inactive" {% if request.args.get('status_filter') == 'Inactive' %}selected{% endif %}>Inactive</option>
@@ -82,7 +82,7 @@
                     </div>
                     <div class="col-12 col-sm-6 col-lg-4">
                         <label for="room_filter" class="filter-labels text-sm mb-0 text-capitalize">Filter By Location</label>
-                        <select name="room_filter" id="room_filter" class="form-select-box form-select" onchange="document.getElementById('filter-form').submit()">
+                        <select name="room_filter" id="room_filter" class="form-select-box form-select auto-submit">
                             <option value="">All Rooms</option>
                             {% for room in rooms %}
                             <option value="{{ room }}" {% if request.args.get('room_filter') == room %}selected{% endif %}>{{ room }}</option>
@@ -99,7 +99,7 @@
             <div class="col-4">
               <form method="get" class="d-flex">
                 <label for="per_page">Items per page: </label>
-                <select name="per_page" id="per_page" class="per-page-drop" onchange="this.form.submit()">
+                <select name="per_page" id="per_page" class="per-page-drop auto-submit">
                     <option value="10" {% if per_page == 10 %}selected{% endif %}>10</option>
                     <option value="25" {% if per_page == 25 %}selected{% endif %}>25</option>
                     <option value="50" {% if per_page == 50 %}selected{% endif %}>50</option>
