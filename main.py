@@ -23,9 +23,22 @@ cache = Cache()
 
 
 @login_manager.user_loader
-def load_user(user_id):
+def load_user(session_id):
+    """Load the logged-in user, or None to treat the request as logged out.
+
+    The session holds "<user id>:<session token>" (User.get_id). A session ends
+    as soon as the account is no longer Active or its password changes, so
+    deactivating someone or resetting their password logs them out
+    everywhere. Sessions from before this format are logged out once.
+    """
     from application.models import User
-    return db.session.get(User, int(user_id))
+    user_id, _, token = str(session_id).partition(':')
+    if not user_id.isdigit() or not token:
+        return None
+    user = db.session.get(User, int(user_id))
+    if user is None or user.status != 'Active' or user.session_token != token:
+        return None
+    return user
 
 def create_app(config_name=None):
     if config_name is None:

@@ -183,6 +183,7 @@ def set_password():
         db.session.add(current_user)
         try:
             db.session.commit()
+            _refresh_own_session()
         except Exception as e:
             db.session.rollback()
             current_app.logger.error(f"set_password commit failed for user {current_user.id}: {e}")
@@ -192,6 +193,15 @@ def set_password():
         return redirect(url_for('routes.index'))
 
     return render_template('change_password.html', organization_name=organization_name)
+
+
+def _refresh_own_session():
+    """Re-issue the session after the current user changes their own password.
+
+    The session token comes from the password hash, so without this the user
+    would be logged out by their own password change.
+    """
+    login_user(current_user._get_current_object())
 
 
 # ****************** Login Setup *******************************
@@ -249,6 +259,11 @@ _LOGIN_DUMMY_HASH = generate_password_hash(secrets.token_urlsafe(32))
 LOCKOUT_ATTEMPTS = 5
 LOCKOUT_MINUTES = 15
 
+# The same message for a wrong password, an unknown email, an inactive account
+# and a locked one, so the login page doesn't reveal which emails have accounts.
+LOGIN_FAILED_MESSAGE = (f'Login failed. Please check your credentials. After {LOCKOUT_ATTEMPTS} failed '
+                        f'attempts an account is locked for {LOCKOUT_MINUTES} minutes.')
+
 
 def _as_utc(dt):
     """Treat a naive datetime from the database as UTC."""
@@ -287,10 +302,9 @@ def login():
                 user.failed_attempts = 0
                 user.locked_until = None
             if user.status != 'Active':
-                flash('Login failed. Please check your credentials.', 'danger')
+                flash(LOGIN_FAILED_MESSAGE, 'danger')
             elif locked:
-                flash(f'Account temporarily locked due to too many failed login attempts. '
-                      f'Try again in {LOCKOUT_MINUTES} minutes or contact your administrator.', 'danger')
+                flash(LOGIN_FAILED_MESSAGE, 'danger')
             elif check_password_hash(user.password_hash, form.password.data):
                 # Regenerate session to prevent session fixation attacks
                 session.clear()
@@ -303,14 +317,14 @@ def login():
                 user.failed_attempts = (user.failed_attempts or 0) + 1
                 if user.failed_attempts >= LOCKOUT_ATTEMPTS:
                     user.locked_until = now + timedelta(minutes=LOCKOUT_MINUTES)
-                flash('Login failed. Please check your credentials.', 'danger')
+                flash(LOGIN_FAILED_MESSAGE, 'danger')
             db.session.commit()  # saves the attempt count / expired-lock reset
         else:
             # No account with this email — still run a password hash
             # comparison so response time matches the "wrong password"
             # branch above and doesn't leak whether the email is registered.
             check_password_hash(_LOGIN_DUMMY_HASH, form.password.data)
-            flash('Login failed. Please check your credentials.', 'danger')
+            flash(LOGIN_FAILED_MESSAGE, 'danger')
 
     return render_template(
         'login.html',
@@ -320,7 +334,7 @@ def login():
 
 
 # ****************** Logout *******************************
-@routes_blueprint.route('/logout')
+@routes_blueprint.route('/logout', methods=['POST'])
 @login_required
 def logout():
     """
@@ -408,12 +422,12 @@ def change_password():
         
         # Update the password in the database
         user.password_hash = password_hash
-        
-        # Add password change timestamp for auditing purposes
-        user.password_changed_at = datetime.now(timezone.utc)
-        
-        # Commit the changes to the database
+        user.must_change_password = False
+
+        # Commit the changes to the database, then keep this session logged in
+        # (the password change ends the account's other sessions).
         db.session.commit()
+        _refresh_own_session()
         
         # Log the password change event (but not the password itself)
         current_app.logger.info(f"Password changed for user ID: {user.id}")
@@ -731,6 +745,7 @@ def profile():
             current_user.must_change_password = False
             try:
                 db.session.commit()
+                _refresh_own_session()
                 flash('Password updated successfully!', 'success')
             except Exception as e:
                 db.session.rollback()
@@ -759,8 +774,8 @@ def users():
 
     page, per_page, offset = get_page_args(page_parameter="page", per_page_parameter="per_page")
     search = request.args.get('search', '').strip()
-    site_filter = request.args.get('site_filter', '').strip()
-    role_filter = request.args.get('role_filter', '').strip()
+    site_filter = _site_filter_arg()
+    role_filter = _id_arg('role_filter')
     query = User.query
     # Apply search filter
     if search:
@@ -778,8 +793,8 @@ def users():
         query = query.filter(User.role_id == role_filter)
     total = query.count()
     users = query.order_by(User.first_name.asc()).offset(offset).limit(per_page).all()
-    # Fetch all sites and roles for the filter dropdowns
-    sites = Site.query.order_by(Site.site_name.asc()).all()
+    # Fetch the visible sites and all roles for the filter dropdowns
+    sites = _visible_sites()
     roles = Role.query.order_by(Role.role_name.asc()).all()
     pagination = Pagination(page=page, per_page=per_page, total=total, css_framework='bootstrap5')
     return render_template(
@@ -885,7 +900,14 @@ def edit_user(user_id):
     # record. Self password changes go through the dedicated /profile flow,
     # which verifies the current password first.
     if not current_user.is_admin:
-        if user.id != current_user.id and (user.is_admin or user.is_tech_role):
+        if user.id != current_user.id:
+            if user.is_admin or user.is_tech_role:
+                abort(403)
+            _require_site_access(user.site_id)
+        # Everything on this page is read-only for non-admins (the template
+        # shows no Save button); refuse hand-made POSTs too, so nobody can
+        # change their own site, role, status or email.
+        if request.method == 'POST':
             abort(403)
     form = UserForm(obj=user)
     # Populate dynamic choices for role_id and site_id
@@ -951,6 +973,8 @@ def edit_user(user_id):
         # Commit changes only if any were made
         if changes_made:
             db.session.commit()
+            if password_changed and user.id == current_user.id:
+                _refresh_own_session()
             flash('User updated successfully!', 'success')
             if password_changed:
                 # The password is already saved; a mail failure must not turn
@@ -2232,6 +2256,8 @@ def _find_device_by_code(code):
 @routes_blueprint.route('/devices', methods=['GET'])
 @login_required
 def devices():
+    if not (current_user.is_admin or current_user.is_tech_role):
+        abort(403)
     page_names = {'/devices': 'Devices'}
     current_path = request.path
     current_page_name = page_names.get(current_path, 'Unknown Page')
@@ -2973,6 +2999,8 @@ def search_patrons():
 @routes_blueprint.route('/search_available_devices')
 @login_required
 def search_available_devices():
+    if not (current_user.is_admin or current_user.is_tech_role):
+        abort(403)
     q = request.args.get('q', '').strip()
     query = Device.query.filter(
         db.or_(Device.assigned_to_id == None, Device.return_at != None)
@@ -3252,6 +3280,8 @@ def _iso(value):
 @routes_blueprint.route('/devices/export', methods=['GET'])
 @login_required
 def export_devices():
+    if not (current_user.is_admin or current_user.is_tech_role):
+        abort(403)
     query, _ = _device_list_query()
     devices = (query.options(joinedload(Device.site), joinedload(Device.category), joinedload(Device.assigned_to))
                .order_by(Device.site_id, Device.serial_num).all())

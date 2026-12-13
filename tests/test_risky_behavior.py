@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from werkzeug.security import generate_password_hash
 
-from tests.conftest import ADMIN_EMAIL, USER_EMAIL, _uid
+from tests.conftest import ADMIN_EMAIL, USER_EMAIL, _uid, login_as
 from tests.test_bug_fixes import FakeFTP, _users_csv
 
 
@@ -137,8 +137,8 @@ class TestLoginLockout:
             self._login(client, email, 'wrong-password')
         assert _user(app, user_id).locked_until is not None
         rv = self._login(client, email, self.PASSWORD)  # right password, still locked
-        assert rv.status_code == 200
-        assert b'temporarily locked' in rv.data
+        assert rv.status_code == 200  # stays on the login page
+        assert b'Login failed' in rv.data
 
     def test_expired_lock_lets_user_in(self, app, account):
         user_id, email, client = account
@@ -184,9 +184,7 @@ def tech_client(app, db_objs):
     """A Technician at Test School, logged in on a client of its own."""
     user_id = db_objs.user(role_id=_role_id(app, 'Technician'))
     client = app.test_client()
-    with client.session_transaction() as sess:
-        sess['_user_id'] = str(user_id)
-        sess['_fresh'] = True
+    login_as(app, client, user_id)
     return client
 
 

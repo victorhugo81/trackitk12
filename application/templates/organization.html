@@ -126,6 +126,9 @@
 <!-- End main content card -->
 
 <script nonce="{{ csp_nonce }}">
+// Escape text before putting it into HTML.
+function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); }
+
 document.getElementById('sendTestEmail').addEventListener('click', function () {
     var recipient = document.getElementById('testRecipient').value.trim();
     var resultDiv = document.getElementById('testEmailResult');
@@ -153,9 +156,9 @@ document.getElementById('sendTestEmail').addEventListener('click', function () {
     .then(function (data) {
         resultDiv.style.display = 'block';
         if (data.success) {
-            resultDiv.innerHTML = '<div class="alert alert-success">' + data.message + '</div>';
+            resultDiv.innerHTML = '<div class="alert alert-success">' + esc(data.message) + '</div>';
         } else {
-            resultDiv.innerHTML = '<div class="alert alert-danger">' + data.message + '</div>';
+            resultDiv.innerHTML = '<div class="alert alert-danger">' + esc(data.message) + '</div>';
         }
     })
     .catch(function (err) {

@@ -22,13 +22,13 @@
             <span class="nav-link-text">Patrons</span>
           </a>
         </li>
+        {% if current_user.is_admin or current_user.is_tech_role %}
         <li class="nav-item">
           <a class="nav-link{% if request.endpoint in ['routes.devices', 'routes.add_device', 'routes.edit_device'] %} active{% endif %}" href="{{ url_for('routes.devices') }}">
             <span class="material-symbols-rounded" aria-hidden="true">devices</span>
             <span class="nav-link-text">Devices</span>
           </a>
         </li>
-        {% if current_user.is_admin or current_user.is_tech_role %}
         <li class="nav-item">
           <a class="nav-link{% if request.endpoint == 'routes.checkout_station' %} active{% endif %}" href="{{ url_for('routes.checkout_station') }}">
             <span class="material-symbols-rounded" aria-hidden="true">barcode_scanner</span>
@@ -96,10 +96,13 @@
       </ul>
     </div>
     <div class="sidenav-footer">
-      <a class="btn btn-outline-dark w-100" href="{{ url_for('routes.logout') }}">
-        <span class="material-symbols-rounded" aria-hidden="true" style="font-size:1.05rem; vertical-align:-3px;">logout</span>
-        Log Out
-      </a>
+      <form method="post" action="{{ url_for('routes.logout') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-outline-dark w-100">
+          <span class="material-symbols-rounded" aria-hidden="true" style="font-size:1.05rem; vertical-align:-3px;">logout</span>
+          Log Out
+        </button>
+      </form>
     </div>
   </aside>
 

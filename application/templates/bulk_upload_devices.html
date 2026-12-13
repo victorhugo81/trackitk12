@@ -242,6 +242,9 @@
 <!-- End main content card -->
 
 <script nonce="{{ csp_nonce }}">
+// Escape text before putting it into HTML.
+function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); }
+
 (function () {
     const dz  = document.getElementById('deviceDropZone');
     const fi  = document.getElementById('deviceCsvFile');
@@ -275,7 +278,7 @@
             btn.disabled = true;
             return;
         }
-        fn.innerHTML = `<span class="text-success"><i class="material-symbols-rounded position-relative" style="font-size:0.9rem;vertical-align:middle;">devices</i> ${files[0].name}</span>`;
+        fn.innerHTML = `<span class="text-success"><i class="material-symbols-rounded position-relative" style="font-size:0.9rem;vertical-align:middle;">devices</i> ${esc(files[0].name)}</span>`;
         btn.disabled = false;
     }
 })();

@@ -141,6 +141,13 @@
     const clearBtn    = document.getElementById('clearPatronBtn');
     let debounceTimer;
 
+    // Patron fields come from the database (and imports): escape them before building HTML.
+    function esc(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) {
+            return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c];
+        });
+    }
+
     function renderRows(patrons) {
         if (!patrons.length) {
             tbody.innerHTML = '<tr><td colspan="5" class="text-center text-sm text-muted py-3">No patrons found.</td></tr>';
@@ -148,14 +155,14 @@
         }
         tbody.innerHTML = patrons.map(p => `
             <tr class="table-highlight-row">
-                <td class="text-xs text-secondary align-middle text-center">${p.badge_id}</td>
-                <td class="text-xs text-secondary align-middle text-center text-capitalize">${p.name}</td>
-                <td class="text-xs text-secondary align-middle text-center">${p.grade}</td>
-                <td class="text-xs text-secondary align-middle text-center">${p.site}</td>
+                <td class="text-xs text-secondary align-middle text-center">${esc(p.badge_id)}</td>
+                <td class="text-xs text-secondary align-middle text-center text-capitalize">${esc(p.name)}</td>
+                <td class="text-xs text-secondary align-middle text-center">${esc(p.grade)}</td>
+                <td class="text-xs text-secondary align-middle text-center">${esc(p.site)}</td>
                 <td class="text-end">
                     <button type="button" class="btn table-button-edit font-weight-bold select-patron-btn"
-                            data-id="${p.id}" data-name="${p.name}"
-                            aria-label="Assign ${p.name}">
+                            data-id="${esc(p.id)}" data-name="${esc(p.name)}"
+                            aria-label="Assign ${esc(p.name)}">
                         <i class="material-symbols-rounded position-relative text-lg" aria-hidden="true">person_add</i>
                     </button>
                 </td>

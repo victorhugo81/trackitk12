@@ -78,6 +78,22 @@ class User(db.Model, UserMixin):
 
     def get_full_name(self):
         return f"{self.first_name} {self.middle_name or ''} {self.last_name}".strip()
+
+    @property
+    def session_token(self):
+        """Short fingerprint of the password hash, stored in the login session.
+
+        Changing the password changes it, which ends every other session for
+        this account. It's a one-way hash, so the cookie (which browsers can
+        read) reveals nothing about the password hash itself.
+        """
+        import hashlib
+        return hashlib.sha256((self.password_hash or '').encode()).hexdigest()[:16]
+
+    def get_id(self):
+        # Flask-Login stores this in the session; load_user() in main.py checks it.
+        return f"{self.id}:{self.session_token}"
+
     @property
     def is_admin(self):
         return self.role and self.role.role_name.lower() == "admin"

@@ -655,6 +655,9 @@
 <!-- End main content card -->
 
 <script nonce="{{ csp_nonce }}">
+// Escape text before putting it into HTML.
+function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); }
+
 document.getElementById('ftp_schedule_enabled').addEventListener('change', function () {
     document.getElementById('scheduleFields').classList.toggle('d-none', !this.checked);
 });
@@ -703,7 +706,7 @@ function handleFileSelect(files) {
     const icons = { 'users.csv': 'group', 'sites.csv': 'location_city', 'patrons.csv': 'groups' };
     const lines = Array.from(files).map(f => {
         const icon = icons[f.name.toLowerCase()] || 'description';
-        return `<span class="text-success me-3"><i class="material-symbols-rounded position-relative" style="font-size:0.9rem;vertical-align:middle;">${icon}</i> ${f.name}</span>`;
+        return `<span class="text-success me-3"><i class="material-symbols-rounded position-relative" style="font-size:0.9rem;vertical-align:middle;">${icon}</i> ${esc(f.name)}</span>`;
     });
     fileNameDisplay.innerHTML = lines.join('');
     uploadBtn.disabled = false;
@@ -732,7 +735,7 @@ function handleFileSelect(files) {
             fn.innerHTML = '<span class="text-danger"><i class="material-symbols-rounded position-relative" style="font-size:0.9rem;vertical-align:middle;">error</i> File must be a .csv</span>';
             btn.disabled = true; return;
         }
-        fn.innerHTML = `<span class="text-success"><i class="material-symbols-rounded position-relative" style="font-size:0.9rem;vertical-align:middle;">groups</i> ${files[0].name}</span>`;
+        fn.innerHTML = `<span class="text-success"><i class="material-symbols-rounded position-relative" style="font-size:0.9rem;vertical-align:middle;">groups</i> ${esc(files[0].name)}</span>`;
         btn.disabled = false;
     }
 })();

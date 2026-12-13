@@ -57,8 +57,12 @@ class TestAuthentication:
 
     def test_logout_requires_login(self, client):
         """Unauthenticated logout should redirect to login."""
-        rv = client.get('/logout', follow_redirects=False)
+        rv = client.post('/logout', follow_redirects=False)
         assert rv.status_code in (301, 302)
+
+    def test_logout_rejects_get(self, admin_client):
+        """Logout is POST-only, so another site can't log users out with a link or image."""
+        assert admin_client.get('/logout').status_code == 405
 
     def test_logout_clears_session(self, admin_client):
         """After logout, a protected route should redirect to login."""
@@ -109,6 +113,7 @@ class TestUnauthenticatedRedirect:
 # ---------------------------------------------------------------------------
 
 ADMIN_ONLY_GET_ROUTES = [
+    '/devices',  # admins and technicians; the plain Staff role is refused
     '/users',
     '/roles',
     '/sites',
@@ -147,7 +152,6 @@ class TestAdminOnlyRoutes:
 
 SHARED_GET_ROUTES = [
     '/',
-    '/devices',
     '/profile',
 ]
 

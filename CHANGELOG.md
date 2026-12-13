@@ -6,6 +6,60 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [2006.0.12] - 2026-12-12
+
+> **Upgrade notes**
+> - Run `flask --app main.py db upgrade` — two new migrations add `user.locked_until` (`9c1d2e3f4a5b`) and `device.due_date` (`a7b8c9d0e1f2`). Dev and production share one database, so run it once.
+> - Run `uv sync` — `dotenv` was replaced with `python-dotenv`.
+> - Everyone is signed out once after upgrading (sessions now carry a password-bound token; old sessions are rejected).
+> - Set `ENCRYPTION_KEY` in `.env` to the **current** `SECRET_KEY` value on an existing install. Saved PII and FTP credentials are encrypted with it, so it must never change once data exists; after that, `SECRET_KEY` can be rotated on its own.
+> - Use `python copy2production.py` (see README) to copy committed changes to the production folder.
+
+### Added
+- **Due dates and overdue devices**: devices have an optional due date, set when adding/editing a device, when assigning from the patron page, on the Check-Out Station, or by a `due_date` column in the device CSV import. Devices still checked out after their due date are overdue: the dashboard shows an alert banner with the count, the Devices list has an "Overdue" status filter and a Due column, and the patron page shows each device's due date.
+- **Overdue reminder emails**: an "Email Reminders" button on the Devices list (with the Overdue filter applied) sends one email per patron listing all their overdue devices, over a single SMTP connection. Patrons without an email address are skipped and counted in the result message.
+- **CSV export**: "Export CSV" buttons on the Devices and Patrons lists download exactly the rows the current search and filters show. Values that a spreadsheet would run as a formula (starting with `=`, `+`, `-`, `@`) are prefixed with an apostrophe, and the file opens in Excel with accents intact.
+- **Check-Out Station** (sidebar, admins and technicians): a scan-driven page for handing out devices fast — scan or type a patron badge, then scan device serials or asset tags one after another. The due date stays set between scans, and a list of your recent check-outs is shown.
+- **Collection** (sidebar, admins and technicians): an end-of-year return page. Scan a device to check it in; the page shows how many devices are returned vs. still out since a chosen start date (default: two weeks ago), broken down by site and grade, plus a list of outstanding devices.
+- **Account lockout**: 5 failed logins lock the account for 15 minutes. Admins can unlock it early from Edit User.
+- **Scheduled FTP import** (sites, users and patrons CSVs) now actually runs on the days/times configured on the Organization page (it was saved but never executed), records the last run time and status, and logs failures in the upload history.
+- Scheduler runs in only one Gunicorn worker (lock file `instance/scheduler.lock`); set `RUN_SCHEDULER=false` in any other copy of the app that shares the same database.
+- `copy2production.py`: copies files changed in recent commits from the dev folder to the production folder, with a dry run, backups of every replaced file, and refusal to overwrite files edited directly in production. Never copies `.env`, `instance/`, the virtualenv, databases or uploads.
+- Tests for every fix and feature below (146 tests).
+
+### Changed
+- **Site restriction**: non-admin users only see and change devices, patrons, users and dashboard data for their own site. "All Sites" is offered to admins only.
+- **Role access**: the Devices list, device search, device export, Check-Out Station and Collection are for admins and technicians only; staff accounts no longer see them.
+- Technicians can view, but not save, Edit User — and only for themselves or users at their own site. Only admins change user accounts.
+- Checking a device in keeps the link to the patron who returned it (only the return date is set), so device history shows who had it last.
+- Assigning, returning and checking in devices is now recorded in the device history.
+- Every failed login shows the same message ("Login failed. Please check your credentials…", which also explains the lockout), whether the account doesn't exist, is inactive, locked, or the password is wrong, so the login page no longer reveals which emails have accounts.
+- Log Out is now a button that submits a form (POST) instead of a link, so another site can't sign users out by embedding the link.
+- Device conditions are one shared list (New, Used, Damaged, Refurbished) used by the device form and the CSV import; devices with an older condition value keep it when edited.
+- The patron CSV import, manual patron upload and FTP import share one code path: bad rows are skipped and listed (row number, badge ID, reasons) instead of failing the whole file.
+- User CSV import checks every row (including that the role exists) before saving anything.
+- Users missing from a user import are deactivated as before, except admins and the person running the import.
+- Deleting a category, site, role or user that is still in use is refused with a message saying what uses it, instead of an error page.
+- Replaced the `dotenv` package with `python-dotenv`.
+
+### Fixed
+- The checkbox checkmark (e.g. "Currently repairing") never appeared when checked — it used an icon font the app doesn't load. It's now drawn with CSS.
+- Changing your own password (Profile, Change Password, Edit User) no longer signs you out.
+- Deactivating a user, or changing their password, now ends their existing sessions.
+- Editing a device: a duplicate serial number is caught with a message instead of a database error, and leaving the check-out date blank keeps the existing date.
+- Return Device on a device that isn't assigned goes back to the Devices list instead of failing.
+- An email failure when saving a user no longer loses the save; a warning is shown instead.
+- Unlocking a user also clears the failed-login count.
+- File names, patron names and import messages are HTML-escaped wherever JavaScript writes them into the page, so a crafted value can't run script.
+- Removed a third-party script (GitHub buttons) from the footer that the security policy blocked anyway.
+- Leftover "AssistITk12" branding replaced with "TrackITk12".
+
+### Security
+- Session cookies are tied to the user's password: changing a password or deactivating the account invalidates every other session.
+- `ENCRYPTION_KEY` is now separate from `SECRET_KEY`; the app refuses to start in production if either is the default development value.
+- CSV exports are protected against spreadsheet formula injection.
+
+
 ## [2006.0.11] - 2026-09-19
 
 ### Changed

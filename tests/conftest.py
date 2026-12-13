@@ -130,8 +130,22 @@ def login(client, email, password):
 
 
 def logout(client):
-    """Helper: GET /logout."""
-    return client.get('/logout', follow_redirects=True)
+    """Helper: POST /logout (CSRF is off in tests)."""
+    return client.post('/logout', follow_redirects=True)
+
+
+def login_as(app, client, user_id):
+    """Log `client` in as the user with `user_id` by writing the session directly.
+
+    Uses User.get_id(), the same "<id>:<session token>" value a real login stores.
+    """
+    from main import db
+    from application.models import User
+    with app.app_context():
+        session_id = db.session.get(User, user_id).get_id()
+    with client.session_transaction() as sess:
+        sess['_user_id'] = session_id
+        sess['_fresh'] = True
 
 
 def _inject_user(app, client, email):
@@ -142,9 +156,7 @@ def _inject_user(app, client, email):
         from application.models import User
         user = User.query.filter_by(email_hash=hash_email(email, key)).first()
         user_id = user.id
-    with client.session_transaction() as sess:
-        sess['_user_id'] = str(user_id)
-        sess['_fresh'] = True
+    login_as(app, client, user_id)
 
 
 def _clear_session(client):
