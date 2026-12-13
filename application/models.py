@@ -214,6 +214,7 @@ class Device(db.Model):
     chkout_at = db.Column(db.DateTime, default=_utcnow, nullable=False)
     updated_at = db.Column(db.DateTime, onupdate=_utcnow)
     return_at = db.Column(db.DateTime, nullable=True)
+    due_date = db.Column(db.Date, nullable=True, index=True)  # when a checked-out device should come back
     expiration_date = db.Column(db.Date, nullable=True)
     comments = db.Column(db.Text, nullable=True)
     in_repair = db.Column(db.Boolean, default=False, nullable=False)

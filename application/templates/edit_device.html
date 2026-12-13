@@ -68,6 +68,10 @@
                             {{ form.expiration_date(class="form-control") }}
                         </div>
                         <div class="col-12 col-sm-6 col-lg-4">
+                            {{ form.due_date.label(class="form-label") }}
+                            {{ form.due_date(class="form-control") }}
+                        </div>
+                        <div class="col-12 col-sm-6 col-lg-4">
                             {{ form.device_condition.label(class="form-label") }}
                             {{ form.device_condition(class="form-select text-capitalize") }}
                         </div>

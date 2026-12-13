@@ -58,6 +58,14 @@
         </form>
         <!-- End Filters -->
 
+        {% if overdue %}
+        <!-- Overdue alert -->
+        <div class="alert alert-danger text-white d-flex justify-content-between align-items-center mt-3 mb-0" role="alert">
+          <span><strong>{{ overdue }}</strong> device{{ 's' if overdue != 1 }} {{ 'are' if overdue != 1 else 'is' }} past {{ 'their' if overdue != 1 else 'its' }} due date.</span>
+          <a href="{{ url_for('routes.devices', availability_filter='overdue', site_filter=site_filter or None) }}" class="btn btn-sm btn-outline-light mb-0">View overdue devices</a>
+        </div>
+        {% endif %}
+
         <!-- Stat Cards -->
         <div class="row g-3 mt-1 mb-4">
 

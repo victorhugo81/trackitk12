@@ -108,6 +108,7 @@
             </form>
             </div>
                <div class="col-auto text-end d-flex gap-2">
+              <a href="{{ url_for('routes.export_patrons', **request.args.to_dict()) }}" type="button" class="btn reset-button-box shadow-dark add-table-button">Export CSV</a>
                {% if current_user.is_admin %}
               <a href="{{ url_for('routes.bulk_upload_patrons') }}" type="button" class="btn reset-button-box shadow-dark add-table-button">Bulk Upload</a>
               <a href="{{ url_for('routes.add_patron') }}" type="button" class="btn bg-gradient-main add-table-button shadow-dark">Add Patron</a>

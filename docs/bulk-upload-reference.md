@@ -125,6 +125,7 @@ A device is matched to an existing record by `serial_num`. When a match is found
 | `device_tag` | Optional | Asset tag or label. | TAG-001 |
 | `badge_id` | Optional | Patron badge ID to assign the device to. | 12345 |
 | `return_at` | Optional | Return date, format `YYYY-MM-DD`. | 2026-06-15 |
+| `due_date` | Optional | When a checked-out device should be returned, format `YYYY-MM-DD`. Devices past this date show as overdue. | 2027-06-04 |
 | `expiration_date` | Optional | Warranty/lifecycle expiration date, format `YYYY-MM-DD`. | 2028-06-15 |
 | `comments` | Optional | Free-text notes. | Screen cracked |
 

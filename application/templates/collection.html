@@ -1,0 +1,152 @@
+{% extends 'base.html' %}
+{% block content %}
+
+<!-- main content card -->
+<div class="row">
+  <div class="col-12">
+    <div class="main-card-box card my-4">
+      <div class="card-header p-0 position-relative mt-n4 z-index-2">
+        <div class="bg-gradient-main custom-title-card">
+          <h2 class="text-white text-capitalize ps-3"><i class="material-symbols-rounded opacity-5">move_to_inbox</i> {{ current_page_name }}</h2>
+        </div>
+      </div>
+      <div class="card-body px-4 pb-4">
+        <br>
+
+        <!-- Scan to collect -->
+        <form method="post" action="{{ url_for('routes.collection_scan') }}" autocomplete="off" class="mb-4">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="since" value="{{ since.isoformat() }}">
+          <input type="hidden" name="site_filter" value="{{ site_filter }}">
+          <input type="hidden" name="grade_filter" value="{{ grade_filter }}">
+          <label for="device_code" class="form-label">Scan a returned device (serial number or tag)</label>
+          <div class="d-flex gap-2">
+            <input type="text" id="device_code" name="device_code" class="form-control form-control-lg" autofocus required>
+            <button type="submit" class="btn bg-gradient-main shadow-dark mb-0">Collect</button>
+          </div>
+        </form>
+
+        <!-- Filters -->
+        <form method="get" id="filter-form" class="search-content-box mb-4">
+          <div class="row g-3">
+            <div class="col-12 col-sm-4">
+              <label for="since" class="filter-labels text-sm mb-0 text-capitalize">Collection started on</label>
+              <input type="date" id="since" name="since" class="form-control form-select-box" value="{{ since.isoformat() }}">
+            </div>
+            <div class="col-12 col-sm-4">
+              <label for="site_filter" class="filter-labels text-sm mb-0 text-capitalize">Site</label>
+              <select name="site_filter" id="site_filter" class="form-select-box form-select auto-submit">
+                {% if current_user.is_admin %}<option value="">All Sites</option>{% endif %}
+                {% for site in sites %}
+                <option value="{{ site.id }}" {% if site_filter == site.id|string %}selected{% endif %}>{{ site.site_name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-12 col-sm-4">
+              <label for="grade_filter" class="filter-labels text-sm mb-0 text-capitalize">Grade</label>
+              <select name="grade_filter" id="grade_filter" class="form-select-box form-select auto-submit">
+                <option value="">All Grades</option>
+                {% for grade in grades %}
+                <option value="{{ grade }}" {% if grade_filter == grade %}selected{% endif %}>{{ grade }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+        </form>
+
+        <!-- Overall progress -->
+        <div class="mb-4">
+          <div class="d-flex justify-content-between">
+            <strong>{{ collected }} of {{ total }} collected</strong>
+            <span>{{ outstanding_count }} still out · {{ percent }}%</span>
+          </div>
+          <div class="progress mt-2" style="height: 12px;" role="progressbar" aria-valuenow="{{ percent }}" aria-valuemin="0" aria-valuemax="100" aria-label="Collection progress">
+            <div class="progress-bar bg-gradient-success" style="width: {{ percent }}%; height: 12px;"></div>
+          </div>
+          <p class="text-xs text-muted mt-2 mb-0">
+            Counts every device that was checked out on {{ since.strftime('%m/%d/%Y') }}: devices returned since then
+            are collected, the rest are still out.
+          </p>
+        </div>
+
+        <!-- Breakdown by site and grade -->
+        <h3 class="mb-3">By site and grade</h3>
+        <div class="table-responsive p-0 mb-5">
+          <table class="table align-items-center mb-0 table-striped">
+            <thead>
+              <tr>
+                <th class="text-uppercase text-xxs font-weight-bolder align-middle">Site</th>
+                <th class="text-uppercase text-xxs font-weight-bolder align-middle text-center">Grade</th>
+                <th class="text-uppercase text-xxs font-weight-bolder align-middle text-center">Collected</th>
+                <th class="text-uppercase text-xxs font-weight-bolder align-middle text-center">Still Out</th>
+                <th class="text-uppercase text-xxs font-weight-bolder align-middle text-center">Progress</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in breakdown %}
+              <tr>
+                <td class="align-middle">{{ row.site }}</td>
+                <td class="align-middle text-center">{{ row.grade }}</td>
+                <td class="align-middle text-center">{{ row.collected }} of {{ row.total }}</td>
+                <td class="align-middle text-center">{{ row.outstanding }}</td>
+                <td class="align-middle text-center">{{ row.percent }}%</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="5" class="text-center text-sm text-muted py-3">No devices were checked out for these filters.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Who still has a device -->
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h3 class="mb-0">Still out</h3>
+          <a href="{{ url_for('routes.export_devices', availability_filter='checked_out', site_filter=site_filter or None) }}"
+             class="btn reset-button-box shadow-dark add-table-button mb-0">Export CSV</a>
+        </div>
+        <div class="table-responsive p-0">
+          <table class="table align-items-center mb-0 table-striped">
+            <thead>
+              <tr>
+                <th class="text-uppercase text-xxs font-weight-bolder align-middle">Patron</th>
+                <th class="text-uppercase text-xxs font-weight-bolder align-middle text-center">Badge</th>
+                <th class="text-uppercase text-xxs font-weight-bolder align-middle text-center">Grade</th>
+                <th class="text-uppercase text-xxs font-weight-bolder align-middle text-center">Room</th>
+                <th class="text-uppercase text-xxs font-weight-bolder align-middle text-center">Site</th>
+                <th class="text-uppercase text-xxs font-weight-bolder align-middle text-center">Device</th>
+                <th class="text-uppercase text-xxs font-weight-bolder align-middle text-center">Serial</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for device in outstanding %}
+              {% set patron = device.assigned_to %}
+              <tr>
+                <td class="align-middle"><a href="{{ url_for('routes.patron_details', patron_id=patron.id) }}">{{ patron.get_patron_name() }}</a></td>
+                <td class="align-middle text-center">{{ patron.badge_id }}</td>
+                <td class="align-middle text-center">{{ patron.grade }}</td>
+                <td class="align-middle text-center">{{ patron.rm_num or '' }}</td>
+                <td class="align-middle text-center">{{ device.site.site_acronyms if device.site else '' }}</td>
+                <td class="align-middle text-center text-capitalize">{{ device.brand_name }} {{ device.model_name }}</td>
+                <td class="align-middle text-center">{{ device.serial_num }}</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="7" class="text-center text-sm text-muted py-3">Everything has been collected.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          {% if outstanding_count > outstanding|length %}
+          <p class="text-xs text-muted mt-2">Showing the first {{ outstanding|length }} of {{ outstanding_count }}. Use Export CSV for the full list.</p>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script nonce="{{ csp_nonce }}">
+document.getElementById('since').addEventListener('change', function () {
+  if (this.value) this.form.submit();
+});
+</script>
+
+{% endblock %}

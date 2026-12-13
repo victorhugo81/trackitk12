@@ -785,14 +785,17 @@ label, .form-label {
 .form-check:not(.form-switch) .form-check-input[type=checkbox]:checked,
 .form-check:not(.form-switch) .form-check-input[type=radio]:checked { border-color: var(--color-primary); background: var(--color-primary); }
 .form-check:not(.form-switch) .form-check-input[type=checkbox] { background-image: none; }
+/* Checkmark drawn with borders (a rotated "L"), so it needs no icon font. */
 .form-check:not(.form-switch) .form-check-input[type=checkbox]:after {
   transition: opacity 0.15s ease;
-  font-family: "FontAwesome";
-  content: "\f00c";
-  width: 100%; height: 100%;
-  color: #fff;
-  position: absolute; display: flex; justify-content: center; align-items: center;
-  font-size: 0.65rem; opacity: 0;
+  content: "";
+  position: absolute;
+  left: 50%; top: 45%;
+  width: 0.3em; height: 0.55em;
+  border: solid #fff;
+  border-width: 0 0.14em 0.14em 0;
+  transform: translate(-50%, -50%) rotate(45deg);
+  opacity: 0;
 }
 .form-check:not(.form-switch) .form-check-input[type=checkbox]:checked:after { opacity: 1; }
 .form-check:not(.form-switch) .form-check-input[type=radio] { background: transparent; }

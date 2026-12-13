@@ -61,6 +61,7 @@
                     <option value="">All Devices</option>
                     <option value="available" {% if availability_filter == 'available' %}selected{% endif %}>Available</option>
                     <option value="checked_out" {% if availability_filter == 'checked_out' %}selected{% endif %}>Checked Out</option>
+                    <option value="overdue" {% if availability_filter == 'overdue' %}selected{% endif %}>Overdue</option>
                     <option value="in_repair" {% if availability_filter == 'in_repair' %}selected{% endif %}>In Repair</option>
                   </select>
                 </div>
@@ -84,6 +85,13 @@
                 </form>
               </div>
                             <div class="col-auto text-end d-flex gap-2">
+                                {% if availability_filter == 'overdue' and (current_user.is_admin or current_user.is_tech_role) %}
+                                <form method="post" action="{{ url_for('routes.remind_overdue') }}" class="confirm-remind-form">
+                                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                  <button type="submit" class="btn reset-button-box shadow-dark add-table-button">Email Reminders</button>
+                                </form>
+                                {% endif %}
+                                <a href="{{ url_for('routes.export_devices', **request.args.to_dict()) }}" type="button" class="btn reset-button-box shadow-dark add-table-button">Export CSV</a>
                                 {% if current_user.is_admin or current_user.is_tech_role%}
                                 <a href="{{ url_for('routes.bulk_upload_devices') }}" type="button" class="btn reset-button-box shadow-dark add-table-button">Bulk Upload</a>
                                 {% endif %}
@@ -104,6 +112,7 @@
         <th class="text-uppercase text-xxs font-weight-bolder align-middle text-center">Model</th>
         <th class="text-uppercase text-xxs font-weight-bolder align-middle text-center">Assigned To</th>
         <th class="text-uppercase text-xxs font-weight-bolder align-middle text-center">Check Out</th>
+        <th class="text-uppercase text-xxs font-weight-bolder align-middle text-center">Due</th>
         <th class="text-uppercase text-xxs font-weight-bolder align-middle text-center">Return Date</th>
         <th class="text-uppercase text-xxs font-weight-bolder align-middle text-center">Expires</th>
         <th class="text-uppercase text-xxs font-weight-bolder text-end">Actions</th>
@@ -126,6 +135,13 @@
           {% endif %}
         </td>
         <td class="align-middle text-center">{{ device.chkout_at.strftime('%m-%d-%Y') or "N/A"  }}</td>
+        {% set is_out = device.assigned_to_id and not device.return_at %}
+        <td class="align-middle text-center">
+          {% if is_out and device.due_date %}
+            {% if device.due_date < today %}<span class="badge bg-gradient-danger" title="Overdue">{{ device.due_date.strftime('%m-%d-%Y') }}</span>
+            {% else %}{{ device.due_date.strftime('%m-%d-%Y') }}{% endif %}
+          {% else %}N/A{% endif %}
+        </td>
         <td class="align-middle text-center align-middle text-center">{% if device.return_at %}{{ device.return_at.strftime('%m-%d-%Y') }}{% else %}N/A{% endif %}</td>
         <td class="align-middle text-center">{% if device.expiration_date %}{{ device.expiration_date.strftime('%m-%d-%Y') }}{% else %}N/A{% endif %}</td>
         <td class="text-end">
@@ -202,6 +218,15 @@
     </div>
   </div>
 </div>
+
+<script nonce="{{ csp_nonce }}">
+document.addEventListener('submit', function (e) {
+  if (e.target.matches('.confirm-remind-form') &&
+      !confirm('Email a reminder to every patron with an overdue device?')) {
+    e.preventDefault();
+  }
+});
+</script>
 
 <script nonce="{{ csp_nonce }}">
 (function () {

@@ -118,6 +118,7 @@ class DeviceForm(FlaskForm):
     assigned_to_id = SelectField('Assigned To', coerce=int, choices=[], validate_choice=False)
     return_at = DateField('Return Date', validators=[Optional()])
     chkout_at = DateField('Check Out Date', validators=[Optional()])
+    due_date = DateField('Due Date', validators=[Optional()])
     expiration_date = DateField('Expiration Date', validators=[Optional()])
     comments = TextAreaField('Comments')
     in_repair = BooleanField('Currently Repairing')

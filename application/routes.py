@@ -10,7 +10,7 @@ from .utils import validate_password, validate_file_upload, encrypt_mail_passwor
 from .email_utils import send_temp_password_email, send_password_updated_email
 from main import db, login_manager, mail, limiter, scheduler, cache
 from flask_mail import Message
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time as dtime, timedelta, timezone
 import time, os, re, csv, logging, secrets, ftplib, io, socket
 from sqlalchemy.sql import func
 from sqlalchemy import case
@@ -608,6 +608,7 @@ def index():
     checked_out = base_q.filter(Device.assigned_to_id != None, Device.return_at == None).count()
     available = base_q.filter(db.or_(Device.assigned_to_id == None, Device.return_at != None)).count()
     in_repair = base_q.filter(Device.in_repair == True).count()
+    overdue = base_q.filter(_overdue()).count()
 
     # Category stats with filters applied
     cat_q = db.session.query(
@@ -674,6 +675,7 @@ def index():
         checked_out=checked_out,
         available=available,
         in_repair=in_repair,
+        overdue=overdue,
         category_stats=category_stats,
         repair_devices=repair_devices,
         expired_devices=expired_devices,
@@ -2143,7 +2145,90 @@ def delete_notification(notification_id):
 
 
 # *********************************************************************
-# ****************** Dashboard Page *******************************
+# ── Device status helpers ────────────────────────────────────────────────────
+# A device is "checked out" while it has a patron and no return date; it is
+# "overdue" when it is checked out and its due date has passed.
+
+def _today():
+    """Today's date on the server (due dates are school-day dates, not UTC)."""
+    return date.today()
+
+
+def _checked_out():
+    """SQL condition: the device is with a patron right now."""
+    return db.and_(Device.assigned_to_id != None, Device.return_at == None)
+
+
+def _overdue(today=None):
+    """SQL condition: checked out and past its due date."""
+    return db.and_(_checked_out(), Device.due_date != None, Device.due_date < (today or _today()))
+
+
+def _parse_iso_date(value):
+    """'2026-06-15' -> date, or None for a blank or invalid value."""
+    try:
+        return date.fromisoformat((value or '').strip()) if (value or '').strip() else None
+    except ValueError:
+        return None
+
+
+def _device_list_query():
+    """Devices matching the Devices page filters in the query string.
+
+    Shared by the Devices page and its CSV export, so the export always
+    contains exactly what the page shows. Returns (query, filters).
+    """
+    search = request.args.get('search', '').strip()
+    filters = dict(
+        site_filter=_site_filter_arg(),
+        category_filter=_id_arg('category_filter'),
+        availability_filter=request.args.get('availability_filter', ''),
+    )
+    query = Device.query
+    if search:
+        query = query.filter(db.or_(
+            Device.serial_num.ilike(f'%{search}%'),
+            Device.device_tag.ilike(f'%{search}%'),
+            Device.brand_name.ilike(f'%{search}%'),
+            Device.model_name.ilike(f'%{search}%'),
+        ))
+    if filters['site_filter']:
+        query = query.filter(Device.site_id == int(filters['site_filter']))
+    if filters['category_filter']:
+        query = query.filter(Device.category_id == int(filters['category_filter']))
+    availability = filters['availability_filter']
+    if availability == 'available':
+        query = query.filter(db.or_(Device.assigned_to_id == None, Device.return_at != None))
+    elif availability == 'checked_out':
+        query = query.filter(_checked_out())
+    elif availability == 'overdue':
+        query = query.filter(_overdue())
+    elif availability == 'in_repair':
+        query = query.filter(Device.in_repair == True)
+    return query, filters
+
+
+def _find_device_by_code(code):
+    """Find the device for a scanned serial number or asset tag.
+
+    Only devices the current user may see are searched. A serial number wins
+    over a tag, since serials are unique. Returns (device, error_message).
+    """
+    limit = _site_limit()
+    base = Device.query if limit is None else Device.query.filter(Device.site_id == limit)
+    device = base.filter(Device.serial_num == code).first()
+    if device:
+        return device, None
+    matches = base.filter(Device.device_tag == code).limit(2).all()
+    if len(matches) == 1:
+        return matches[0], None
+    if matches:
+        return None, f"More than one device has the tag '{code}'. Scan the serial number instead."
+    where = ' at your site' if limit is not None else ''
+    return None, f"No device with serial number or tag '{code}'{where}."
+
+
+# ****************** Devices Page *******************************
 @routes_blueprint.route('/devices', methods=['GET'])
 @login_required
 def devices():
@@ -2151,39 +2236,13 @@ def devices():
     current_path = request.path
     current_page_name = page_names.get(current_path, 'Unknown Page')
 
-    search = request.args.get('search', '').strip()
-    site_filter = _site_filter_arg()
-    category_filter = _id_arg('category_filter')
-    availability_filter = request.args.get('availability_filter', '')
     per_page = request.args.get('per_page', 10, type=int)
     page, _, _ = get_page_args(page_parameter='page', per_page_parameter='per_page')
 
-    query = Device.query
-
-    if search:
-        query = query.filter(
-            db.or_(
-                Device.serial_num.ilike(f'%{search}%'),
-                Device.device_tag.ilike(f'%{search}%'),
-                Device.brand_name.ilike(f'%{search}%'),
-                Device.model_name.ilike(f'%{search}%'),
-            )
-        )
-
-    if site_filter:
-        query = query.filter(Device.site_id == int(site_filter))
-
-    if category_filter:
-        query = query.filter(Device.category_id == int(category_filter))
-
-    if availability_filter == 'available':
-        query = query.filter(
-            db.or_(Device.assigned_to_id == None, Device.return_at != None)
-        )
-    elif availability_filter == 'checked_out':
-        query = query.filter(Device.assigned_to_id != None, Device.return_at == None)
-    elif availability_filter == 'in_repair':
-        query = query.filter(Device.in_repair == True)
+    query, filters = _device_list_query()
+    site_filter = filters['site_filter']
+    category_filter = filters['category_filter']
+    availability_filter = filters['availability_filter']
 
     total = query.count()
     devices = query.offset((page - 1) * per_page).limit(per_page).all()
@@ -2204,6 +2263,7 @@ def devices():
         site_filter=site_filter,
         category_filter=category_filter,
         availability_filter=availability_filter,
+        today=_today(),
     )
 
 
@@ -2217,6 +2277,7 @@ _DEVICE_TRACKED_FIELDS = [
     ('in_repair',       'In Repair'),
     ('return_at',       'Return Date'),
     ('chkout_at',       'Check Out Date'),
+    ('due_date',        'Due Date'),
     ('expiration_date', 'Expiration Date'),
     ('device_tag',      'Device Tag'),
     ('serial_num',      'Serial Number'),
@@ -2241,7 +2302,7 @@ def _device_field_label(attr, value):
         return c.category_name if c else f'Category #{value}'
     if attr == 'in_repair':
         return 'Yes' if value else 'No'
-    if attr in ('return_at', 'chkout_at', 'expiration_date'):
+    if attr in ('return_at', 'chkout_at', 'due_date', 'expiration_date'):
         if not value:
             return '—'
         return value.strftime('%m/%d/%Y') if hasattr(value, 'strftime') else str(value)
@@ -2312,6 +2373,7 @@ def add_device():
             comments=form.comments.data,
             user_id=current_user.id,
             return_at=None,  # Ensure return date is empty
+            due_date=form.due_date.data or None,
             expiration_date=form.expiration_date.data or None
         )
         db.session.add(new_device)
@@ -2382,6 +2444,7 @@ def edit_device(device_id):
         # The check-out date is required in the database: a blank field keeps the current date.
         device.chkout_at = form.chkout_at.data or device.chkout_at
         device.return_at = form.return_at.data
+        device.due_date = form.due_date.data or None
         device.expiration_date = form.expiration_date.data or None
 
         new_in_repair = form.in_repair.data
@@ -2479,7 +2542,8 @@ def checkin_device(device_id):
     device = db.get_or_404(Device, device_id)
     _require_site_access(device.site_id)
     old_snap = _snapshot_device(device)
-    device.assigned_to_id = None
+    # Keep assigned_to_id: a return date already makes the device available,
+    # and keeping the link leaves it in the patron's device history.
     device.return_at = datetime.now(timezone.utc)
     db.session.commit()
     new_snap = _snapshot_device(device)
@@ -2646,6 +2710,43 @@ def delete_category(category_id):
 
 
 
+def _patron_list_query():
+    """Patrons matching the Patrons page filters in the query string.
+
+    Shared by the Patrons page and its CSV export. Returns (query, filters).
+    """
+    filters = dict(
+        search=request.args.get('search', '').strip(),
+        site_filter=_site_filter_arg(),
+        role_filter=_id_arg('role_filter'),
+        grade_filter=request.args.get('grade_filter', '').strip(),
+        status_filter=request.args.get('status_filter', '').strip(),
+        room_filter=request.args.get('room_filter', '').strip(),
+    )
+    query = Patron.query
+    if filters['search']:
+        pattern = f"%{filters['search']}%"
+        query = query.filter(db.or_(
+            Patron.first_name.ilike(pattern),
+            Patron.middle_name.ilike(pattern),
+            Patron.last_name.ilike(pattern),
+            Patron.badge_id.ilike(pattern),
+            func.concat(Patron.first_name, " ", Patron.last_name).ilike(pattern),
+            func.concat(Patron.first_name, " ", Patron.middle_name, " ", Patron.last_name).ilike(pattern),
+        ))
+    if filters['site_filter']:
+        query = query.filter(Patron.site_id == int(filters['site_filter']))
+    if filters['role_filter']:
+        query = query.filter(Patron.role_id == int(filters['role_filter']))
+    if filters['grade_filter']:
+        query = query.filter(Patron.grade == filters['grade_filter'])
+    if filters['status_filter']:
+        query = query.filter(Patron.status == filters['status_filter'])
+    if filters['room_filter']:
+        query = query.filter(Patron.rm_num == filters['room_filter'])
+    return query, filters
+
+
 # *********************************************************************
 # ****************** Patrons Management Page ****************************
 @routes_blueprint.route('/patrons', methods=['GET'])
@@ -2659,48 +2760,13 @@ def patrons():
         abort(403)
 
     page, per_page, offset = get_page_args(page_parameter="page", per_page_parameter="per_page")
-    search = request.args.get('search', '').strip()
-    site_filter = _site_filter_arg()
-    role_filter = request.args.get('role_filter', '').strip()
-    grade_filter = request.args.get('grade_filter', '').strip()
-    status_filter = request.args.get('status_filter', '').strip()
-    room_filter = request.args.get('room_filter', '').strip()
-
-    query = Patron.query
-
-    if search:
-        search_pattern = f"%{search}%"
-        query = query.filter(
-            db.or_(
-                Patron.first_name.ilike(search_pattern),
-                Patron.middle_name.ilike(search_pattern),
-                Patron.last_name.ilike(search_pattern),
-                Patron.badge_id.ilike(search_pattern),
-                func.concat(Patron.first_name, " ", Patron.last_name).ilike(search_pattern),
-                func.concat(Patron.first_name, " ", Patron.middle_name, " ", Patron.last_name).ilike(search_pattern)
-            )
-        )
-
-    if site_filter:
-        try:
-            query = query.filter(Patron.site_id == int(site_filter))
-        except ValueError:
-            pass
-
-    if role_filter:
-        try:
-            query = query.filter(Patron.role_id == int(role_filter))
-        except ValueError:
-            pass
-
-    if grade_filter:
-        query = query.filter(Patron.grade == grade_filter)
-
-    if status_filter:
-        query = query.filter(Patron.status == status_filter)
-
-    if room_filter:
-        query = query.filter(Patron.rm_num == room_filter)
+    query, filters = _patron_list_query()
+    search = filters['search']
+    site_filter = filters['site_filter']
+    role_filter = filters['role_filter']
+    grade_filter = filters['grade_filter']
+    status_filter = filters['status_filter']
+    room_filter = filters['room_filter']
 
     total = query.count()
     patrons = query.order_by(Patron.first_name.asc()).offset(offset).limit(per_page).all()
@@ -2872,7 +2938,7 @@ def patron_details(patron_id):
         abort(403)
     patron = db.get_or_404(Patron, patron_id)
     _require_site_access(patron.site_id)
-    return render_template('patron_details.html', patron=patron,
+    return render_template('patron_details.html', patron=patron, today=_today(),
                            current_page_name='Patron Details',
                            current_path=request.path)
 
@@ -2948,6 +3014,7 @@ def assign_device(patron_id):
     device.assigned_to_id = patron_id
     device.chkout_at = datetime.now(timezone.utc)
     device.return_at = None
+    device.due_date = _parse_iso_date(request.form.get('due_date'))
     db.session.commit()
     _log_device_changes(device.id, current_user.id, old_snap, _snapshot_device(device))
     flash(f'Device assigned to {patron.get_patron_name()} successfully!', 'success')
@@ -3061,6 +3128,13 @@ def bulk_upload_devices():
                 except ValueError:
                     row_errors.append("Invalid return_at format. Use YYYY-MM-DD.")
 
+            # Parse due_date (optional)
+            due_date = None
+            if (row.get('due_date') or '').strip():
+                due_date = _parse_iso_date(row['due_date'])
+                if due_date is None:
+                    row_errors.append("Invalid due_date format. Use YYYY-MM-DD.")
+
             # Parse expiration_date (optional)
             expiration_date = None
             if row.get('expiration_date', '').strip():
@@ -3088,6 +3162,7 @@ def bulk_upload_devices():
                 existing_device.device_tag = row.get('device_tag', '').strip() or existing_device.device_tag
                 existing_device.assigned_to_id = patron_id
                 existing_device.return_at = return_at
+                existing_device.due_date = due_date
                 existing_device.expiration_date = expiration_date
                 existing_device.comments = row.get('comments', '').strip() or existing_device.comments
                 existing_device.updated_at = datetime.now(timezone.utc)
@@ -3103,6 +3178,7 @@ def bulk_upload_devices():
                     site_id=site.id,
                     assigned_to_id=patron_id,
                     return_at=return_at,
+                    due_date=due_date,
                     expiration_date=expiration_date,
                     comments=row.get('comments', '').strip() or None,
                     user_id=current_user.id
@@ -3140,3 +3216,331 @@ def delete_patron(patron_id):
     db.session.commit()
     flash('Patron deleted successfully!', 'warning')
     return redirect(url_for('routes.patrons'))
+
+# *********************************************************************
+# ****************** CSV Exports **************************************
+# Each export uses the same filters as its page, so "Export" downloads
+# exactly the rows the page is showing (all pages of them).
+
+_CSV_FORMULA_PREFIXES = ('=', '+', '-', '@', '\t', '\r')
+
+
+def _csv_safe(value):
+    """Cell text for a CSV export. Text that starts like a formula gets a
+    leading apostrophe, so Excel shows it instead of running it."""
+    text = '' if value is None else str(value)
+    return "'" + text if text.startswith(_CSV_FORMULA_PREFIXES) else text
+
+
+def _csv_response(name, header, rows):
+    """A CSV download named '<name>-<today>.csv' (UTF-8 with BOM, for Excel)."""
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(header)
+    for row in rows:
+        writer.writerow([_csv_safe(v) for v in row])
+    response = current_app.response_class('﻿' + buf.getvalue(), mimetype='text/csv')
+    response.headers['Content-Disposition'] = f'attachment; filename="{name}-{_today():%Y-%m-%d}.csv"'
+    return response
+
+
+def _iso(value):
+    """Date or datetime as YYYY-MM-DD ('' if empty), so spreadsheets sort it correctly."""
+    return value.strftime('%Y-%m-%d') if value else ''
+
+
+@routes_blueprint.route('/devices/export', methods=['GET'])
+@login_required
+def export_devices():
+    query, _ = _device_list_query()
+    devices = (query.options(joinedload(Device.site), joinedload(Device.category), joinedload(Device.assigned_to))
+               .order_by(Device.site_id, Device.serial_num).all())
+    today = _today()
+    header = ['Site', 'Category', 'Serial Number', 'Device Tag', 'Brand', 'Model', 'Condition', 'In Repair',
+              'Status', 'Patron', 'Badge ID', 'Grade', 'Check Out Date', 'Due Date', 'Return Date',
+              'Overdue', 'Expiration Date']
+    rows = []
+    for d in devices:
+        out = d.assigned_to_id is not None and d.return_at is None
+        patron = d.assigned_to if out else None
+        rows.append([
+            d.site.site_name if d.site else '', d.category.category_name if d.category else '',
+            d.serial_num, d.device_tag, d.brand_name, d.model_name, d.device_condition,
+            'Yes' if d.in_repair else 'No',
+            'Checked Out' if out else 'Available',
+            patron.get_patron_name() if patron else '', patron.badge_id if patron else '',
+            patron.grade if patron else '',
+            _iso(d.chkout_at) if out else '', _iso(d.due_date) if out else '', _iso(d.return_at),
+            'Yes' if out and d.due_date and d.due_date < today else 'No',
+            _iso(d.expiration_date),
+        ])
+    return _csv_response('devices', header, rows)
+
+
+@routes_blueprint.route('/patrons/export', methods=['GET'])
+@login_required
+def export_patrons():
+    if not (current_user.is_admin or current_user.is_tech_role):
+        abort(403)
+    query, _ = _patron_list_query()
+    patrons = (query.options(joinedload(Patron.site), joinedload(Patron.role), joinedload(Patron.devices))
+               .order_by(Patron.last_name, Patron.first_name).all())
+    header = ['Badge ID', 'First Name', 'Middle Name', 'Last Name', 'Email', 'Grade', 'Status', 'Room',
+              'Site', 'Role', 'Guardian Name', 'Phone', 'Devices Checked Out']
+    rows = []
+    for p in patrons:
+        out = [d.serial_num for d in p.devices if d.return_at is None]
+        rows.append([
+            p.badge_id, p.first_name, p.middle_name, p.last_name, p.email, p.grade, p.status, p.rm_num,
+            p.site.site_name if p.site else '', p.role.role_name if p.role else '',
+            p.guardian_name, p.phone, '; '.join(out),
+        ])
+    return _csv_response('patrons', header, rows)
+
+
+# *********************************************************************
+# ****************** Overdue Reminder Emails **************************
+
+def _overdue_reminder(patron, devices, org_name):
+    """The reminder email for one patron and their overdue devices."""
+    lines = '\n'.join(
+        f"  - {d.brand_name} {d.model_name} (serial {d.serial_num}"
+        f"{', tag ' + d.device_tag if d.device_tag else ''}), due {d.due_date:%m/%d/%Y}"
+        for d in devices
+    )
+    site = devices[0].site.site_name if devices[0].site else 'your school'
+    return Message(
+        subject=f'Overdue device: please return it — {org_name}',
+        recipients=[patron.email],
+        body=(
+            f"Hi {patron.first_name},\n\n"
+            f"Our records show that the following device(s) checked out to you are past their due date:\n\n"
+            f"{lines}\n\n"
+            f"Please return them to the technology office at {site} as soon as possible. "
+            f"If you have already returned them, please let us know so we can update our records.\n\n"
+            f"— {org_name}"
+        ),
+    )
+
+
+@routes_blueprint.route('/devices/overdue/remind', methods=['POST'])
+@login_required
+def remind_overdue():
+    """Email every patron (at the sites this user can see) who has an overdue device."""
+    if not (current_user.is_admin or current_user.is_tech_role):
+        abort(403)
+    back = redirect(url_for('routes.devices', availability_filter='overdue'))
+
+    query = Device.query.filter(_overdue()).options(joinedload(Device.assigned_to), joinedload(Device.site))
+    if _site_limit() is not None:
+        query = query.filter(Device.site_id == _site_limit())
+    by_patron = {}
+    for device in query.order_by(Device.due_date).all():
+        by_patron.setdefault(device.assigned_to, []).append(device)
+    if not by_patron:
+        flash('There are no overdue devices, so no reminders were sent.', 'info')
+        return back
+    if not current_app.config.get('MAIL_SERVER'):
+        flash('Email is not set up yet. Save the Email Configuration under Organization first.', 'danger')
+        return back
+
+    org = db.session.get(Organization, 1)
+    org_name = org.organization_name if org else 'TrackITk12'
+    sent = failed = no_email = 0
+    try:
+        with mail.connect() as conn:
+            for patron, devices in by_patron.items():
+                if not patron.email:
+                    no_email += 1
+                    continue
+                try:
+                    conn.send(_overdue_reminder(patron, devices, org_name))
+                    sent += 1
+                except Exception as e:
+                    failed += 1
+                    current_app.logger.error(f'Overdue reminder to patron_id={patron.id} failed: {e}')
+    except Exception as e:
+        current_app.logger.error(f'Overdue reminders: could not connect to the mail server: {e}')
+        flash('Could not connect to the mail server. Check the Email Configuration and try again.', 'danger')
+        return back
+
+    current_app.logger.info(f'Overdue reminders by user_id={current_user.id}: {sent} sent, '
+                            f'{failed} failed, {no_email} without email')
+    message = f'Sent {sent} overdue reminder email(s).'
+    if no_email:
+        message += f' {no_email} patron(s) have no email address.'
+    if failed:
+        message += f' {failed} could not be sent; check the server log.'
+    flash(message, 'success' if not failed else 'warning')
+    return back
+
+
+# *********************************************************************
+# ****************** Check-Out Station ********************************
+# Scan a patron badge, then a device serial number or tag, to check the
+# device out. USB barcode scanners type the code and press Enter, so no
+# special hardware support is needed.
+
+def _station_checkout(badge, code, due_date):
+    """Check a scanned device out to a scanned patron. Returns (flash category, message)."""
+    if not badge or not code:
+        return 'danger', 'Scan a patron badge and then a device.'
+    patron = _visible_patrons().filter_by(badge_id=badge).first()
+    if not patron:
+        where = ' at your site' if _site_limit() is not None else ''
+        return 'danger', f"No patron with badge '{badge}'{where}."
+    name = patron.get_patron_name()
+    if patron.status != 'Active':
+        return 'danger', f"{name} is not Active, so devices can't be checked out to them."
+    device, error = _find_device_by_code(code)
+    if error:
+        return 'danger', error
+    label = f'{device.brand_name} {device.model_name} ({device.serial_num})'
+    if device.in_repair:
+        return 'danger', f'{label} is marked In Repair and can\'t be checked out.'
+    if device.assigned_to_id is not None and device.return_at is None:
+        if device.assigned_to_id == patron.id:
+            return 'info', f'{label} is already checked out to {name}.'
+        return 'danger', (f'{label} is still checked out to {device.assigned_to.get_patron_name()}. '
+                          'Check it in first.')
+
+    old_snap = _snapshot_device(device)
+    device.assigned_to_id = patron.id
+    device.chkout_at = datetime.now(timezone.utc)
+    device.return_at = None
+    device.due_date = due_date
+    db.session.commit()
+    _log_device_changes(device.id, current_user.id, old_snap, _snapshot_device(device))
+    due = f', due {due_date:%m/%d/%Y}' if due_date else ''
+    return 'success', f'Checked out {label} to {name}{due}.'
+
+
+@routes_blueprint.route('/checkout-station', methods=['GET', 'POST'])
+@login_required
+def checkout_station():
+    if not (current_user.is_admin or current_user.is_tech_role):
+        abort(403)
+    if request.method == 'POST':
+        due_date = _parse_iso_date(request.form.get('due_date'))
+        # Keep the due date between scans: a whole class usually gets the same one.
+        session['station_due_date'] = due_date.isoformat() if due_date else ''
+        category, message = _station_checkout(request.form.get('badge_id', '').strip(),
+                                              request.form.get('device_code', '').strip(), due_date)
+        flash(message, category)
+        return redirect(url_for('routes.checkout_station'))
+
+    recent = (DeviceHistory.query
+              .filter_by(changed_by_id=current_user.id, field_name='Check Out Date')
+              .options(joinedload(DeviceHistory.device).joinedload(Device.assigned_to))
+              .order_by(DeviceHistory.changed_at.desc()).limit(10).all())
+    return render_template('checkout_station.html',
+                           due_date=session.get('station_due_date', ''),
+                           recent=recent,
+                           current_page_name='Check-Out Station',
+                           current_path=request.path)
+
+
+# *********************************************************************
+# ****************** End-of-Year Collection ***************************
+# Scan devices as they come back. Progress counts every device that was
+# out when collection started: the ones returned since then ("collected")
+# and the ones still checked out ("outstanding").
+
+def _grade_sort_key(grade):
+    """Order grades TK, KN, 1, 2 ... 12, then anything else alphabetically."""
+    order = {'TK': -2, 'KN': -1, 'K': -1}
+    g = (grade or '').strip().upper()
+    if g in order:
+        return (0, order[g], '')
+    if g.isdigit():
+        return (0, int(g), '')
+    return (1, 0, g)
+
+
+def _collection_filters():
+    """Collection page filters from the query string or form."""
+    values = request.values
+    since = _parse_iso_date(values.get('since')) or _parse_iso_date(session.get('collection_since')) \
+        or (_today() - timedelta(days=14))
+    session['collection_since'] = since.isoformat()
+    limit = _site_limit()
+    site_filter = values.get('site_filter', '').strip() if limit is None else str(limit)
+    if site_filter and not site_filter.isdigit():
+        site_filter = ''
+    return since, site_filter, values.get('grade_filter', '').strip()
+
+
+@routes_blueprint.route('/collection', methods=['GET'])
+@login_required
+def collection():
+    if not (current_user.is_admin or current_user.is_tech_role):
+        abort(403)
+    since, site_filter, grade_filter = _collection_filters()
+    start = datetime.combine(since, dtime.min)
+
+    scope = (Device.query
+             .join(Patron, Device.assigned_to_id == Patron.id)
+             .join(Site, Device.site_id == Site.id)
+             .filter(db.or_(Device.return_at == None, Device.return_at >= start)))
+    if site_filter:
+        scope = scope.filter(Device.site_id == int(site_filter))
+    if grade_filter:
+        scope = scope.filter(Patron.grade == grade_filter)
+
+    collected_col = func.sum(case((Device.return_at != None, 1), else_=0))
+    groups = (scope.with_entities(Site.site_name, Patron.grade, func.count(Device.id), collected_col)
+              .group_by(Site.site_name, Patron.grade).all())
+    breakdown = []
+    for site_name, grade, total, collected in groups:
+        collected = int(collected or 0)
+        breakdown.append(dict(site=site_name, grade=grade, total=total, collected=collected,
+                              outstanding=total - collected,
+                              percent=round(100 * collected / total) if total else 100))
+    breakdown.sort(key=lambda r: (r['site'], _grade_sort_key(r['grade'])))
+    total = sum(r['total'] for r in breakdown)
+    collected = sum(r['collected'] for r in breakdown)
+
+    outstanding = (scope.filter(Device.return_at == None)
+                   .options(joinedload(Device.assigned_to), joinedload(Device.site))
+                   .order_by(Site.site_name, Patron.grade, Patron.last_name, Patron.first_name)
+                   .limit(200).all())
+    grades = sorted({g for (g,) in db.session.query(Patron.grade).distinct() if g}, key=_grade_sort_key)
+
+    return render_template('collection.html',
+                           since=since, site_filter=site_filter, grade_filter=grade_filter,
+                           sites=_visible_sites(), grades=grades,
+                           breakdown=breakdown, total=total, collected=collected,
+                           outstanding_count=total - collected, outstanding=outstanding,
+                           percent=round(100 * collected / total) if total else 0,
+                           current_page_name='End-of-Year Collection',
+                           current_path=request.path)
+
+
+@routes_blueprint.route('/collection/scan', methods=['POST'])
+@login_required
+def collection_scan():
+    if not (current_user.is_admin or current_user.is_tech_role):
+        abort(403)
+    since, site_filter, grade_filter = _collection_filters()
+    back = redirect(url_for('routes.collection', since=since.isoformat(),
+                            site_filter=site_filter or None, grade_filter=grade_filter or None))
+    code = request.form.get('device_code', '').strip()
+    if not code:
+        return back
+    device, error = _find_device_by_code(code)
+    if error:
+        flash(error, 'danger')
+        return back
+    label = f'{device.brand_name} {device.model_name} ({device.serial_num})'
+    if device.assigned_to_id is None:
+        flash(f'{label} is not checked out to anyone.', 'warning')
+    elif device.return_at is not None:
+        flash(f'{label} was already checked in on {device.return_at:%m/%d/%Y}.', 'info')
+    else:
+        patron = device.assigned_to
+        old_snap = _snapshot_device(device)
+        device.return_at = datetime.now(timezone.utc)
+        db.session.commit()
+        _log_device_changes(device.id, current_user.id, old_snap, _snapshot_device(device))
+        flash(f'Collected {label} from {patron.get_patron_name()} (grade {patron.grade}).', 'success')
+    return back

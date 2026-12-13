@@ -28,6 +28,20 @@
             <span class="nav-link-text">Devices</span>
           </a>
         </li>
+        {% if current_user.is_admin or current_user.is_tech_role %}
+        <li class="nav-item">
+          <a class="nav-link{% if request.endpoint == 'routes.checkout_station' %} active{% endif %}" href="{{ url_for('routes.checkout_station') }}">
+            <span class="material-symbols-rounded" aria-hidden="true">barcode_scanner</span>
+            <span class="nav-link-text">Check-Out Station</span>
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link{% if request.endpoint == 'routes.collection' %} active{% endif %}" href="{{ url_for('routes.collection') }}">
+            <span class="material-symbols-rounded" aria-hidden="true">move_to_inbox</span>
+            <span class="nav-link-text">Collection</span>
+          </a>
+        </li>
+        {% endif %}
         <li class="nav-item">
           <a class="nav-link{% if request.endpoint in ['routes.categories', 'routes.add_category', 'routes.edit_category'] %} active{% endif %}" href="{{ url_for('routes.categories') }}">
             <span class="material-symbols-rounded" aria-hidden="true">snippet_folder</span>
