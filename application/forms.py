@@ -101,6 +101,11 @@ class CategoryForm(FlaskForm):
     submit = SubmitField('Save Category')   # changed label from 'Save Role'
 
 
+# The allowed values for Device.device_condition. The device form and the
+# bulk device import both use this list, so they can't drift apart.
+DEVICE_CONDITIONS = [('new', 'New'), ('used', 'Used'), ('damaged', 'Damaged'), ('refurbished', 'Refurbished')]
+
+
 class DeviceForm(FlaskForm):
     category_id = SelectField('Category', coerce=int, validators=[DataRequired()])
     serial_num = StringField('Serial Number', validators=[DataRequired(), Length(max=100)])
@@ -108,7 +113,7 @@ class DeviceForm(FlaskForm):
     brand_name = StringField('Brand Name', validators=[DataRequired(), Length(max=100)])
     model_name = StringField('Model Name', validators=[DataRequired(), Length(max=100)])
     # Loan status choices
-    device_condition = SelectField('Device Condition', choices=[('new', 'New'),('used', 'Used'),('damaged', 'Damaged'),('refurbished', 'Refurbished')], validators=[DataRequired()])
+    device_condition = SelectField('Device Condition', choices=DEVICE_CONDITIONS, validators=[DataRequired()])
     site_id = SelectField('Site', coerce=int, validators=[DataRequired()])
     assigned_to_id = SelectField('Assigned To', coerce=int, choices=[], validate_choice=False)
     return_at = DateField('Return Date', validators=[Optional()])

@@ -5,7 +5,7 @@ from flask_paginate import Pagination, get_page_args
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from .models import User, Role, Site, Notification, Organization, Device, Category, Patron, DeviceComment, BulkUploadLog, DeviceHistory, DeviceIssue
-from .forms import LoginForm, UserForm, RoleForm, SiteForm, NotificationForm, OrganizationForm, EmailConfigForm, DeviceForm, CategoryForm, PatronForm
+from .forms import LoginForm, UserForm, RoleForm, SiteForm, NotificationForm, OrganizationForm, EmailConfigForm, DeviceForm, CategoryForm, PatronForm, DEVICE_CONDITIONS
 from .utils import validate_password, validate_file_upload, encrypt_mail_password, decrypt_mail_password, encrypt_field, decrypt_field, hash_email
 from .email_utils import send_temp_password_email, send_password_updated_email
 from main import db, login_manager, mail, limiter, scheduler, cache
@@ -34,6 +34,28 @@ def get_assigned_users():
 # Create a Blueprint for organizing routes
 # This allows for modular application structure and route organization
 routes_blueprint = Blueprint('routes', __name__)
+
+
+def _id_arg(name, default=''):
+    """Read a numeric id filter from the query string.
+
+    A non-numeric value (e.g. a hand-edited URL) falls back to `default`
+    instead of crashing the page with int().
+    """
+    value = request.args.get(name, default).strip()
+    return value if value == '' or value.isdigit() else default
+
+
+def _in_use_message(kind, counts):
+    """Explain why a record can't be deleted, or return None if nothing uses it.
+
+    `counts` is a list of (number, noun) pairs, e.g. [(3, 'device')].
+    """
+    parts = [f"{n} {noun}{'s' if n != 1 else ''}" for n, noun in counts if n]
+    if not parts:
+        return None
+    return (f"This {kind} can't be deleted because it is still used by {', '.join(parts)}. "
+            f"Move or remove those first.")
 
 
 @routes_blueprint.app_context_processor
@@ -499,10 +521,10 @@ def index():
 
     # Active filter values — default site to current user's site unless admin
     default_site = '' if current_user.is_admin else str(current_user.site_id)
-    site_filter = request.args.get('site_filter', default_site)
+    site_filter = _id_arg('site_filter', default_site)
     grade_filter = request.args.get('grade_filter', '')
-    role_filter = request.args.get('role_filter', '')
-    category_filter = request.args.get('category_filter', '')
+    role_filter = _id_arg('role_filter')
+    category_filter = _id_arg('category_filter')
 
     # Build base filtered device query
     base_q = Device.query
@@ -827,8 +849,11 @@ def edit_user(user_id):
             changes_made = True
         if user.status != form.status.data:
             user.status = form.status.data
-            if form.status.data == 'Active':
-                user.failed_attempts = 0
+            changes_made = True
+        # Saving a locked-out user as Active unlocks them, even if their
+        # status was already Active (lockout doesn't change the status).
+        if form.status.data == 'Active' and (user.failed_attempts or 0) > 0:
+            user.failed_attempts = 0
             changes_made = True
         if user.rm_num != form.rm_num.data:
             user.rm_num = form.rm_num.data
@@ -859,9 +884,15 @@ def edit_user(user_id):
         # Commit changes only if any were made
         if changes_made:
             db.session.commit()
-            if password_changed:
-                send_password_updated_email(user)
             flash('User updated successfully!', 'success')
+            if password_changed:
+                # The password is already saved; a mail failure must not turn
+                # that into an error page.
+                try:
+                    send_password_updated_email(user)
+                except Exception:
+                    flash('The password was changed, but the notification email could not be sent. '
+                          'Check the email settings.', 'warning')
             return redirect(url_for('routes.users'))
         else:
             flash('No changes were made.', 'info')
@@ -876,6 +907,13 @@ def edit_user(user_id):
 def delete_user(user_id):
     is_admin()  # Ensure only admins can access this route
     user = db.get_or_404(User, user_id)
+    device_count = Device.query.filter_by(user_id=user.id).count()
+    if device_count:
+        flash(f'This user created {device_count} device record(s) and cannot be deleted. '
+              'Set their status to Inactive instead.', 'danger')
+        return redirect(url_for('routes.users'))
+    # Keep the upload history but drop the link to the deleted account.
+    BulkUploadLog.query.filter_by(uploaded_by_id=user.id).update({'uploaded_by_id': None})
     db.session.delete(user)
     db.session.commit()
     flash('User deleted successfully!', 'warning')
@@ -1317,6 +1355,172 @@ def ftp_save_settings():
     return redirect(url_for('routes.upload_users') + '?tab=ftp')
 
 
+def _ftp_import(ftp_host, port, ftp_username, ftp_password, ftp_dir, use_tls,
+                uploaded_by_id, label='FTP'):
+    """Download and import sites.csv (optional), users.csv and patrons.csv
+    (optional) from the FTP folder `ftp_dir`.
+
+    Shared by the "Import from FTP" button and the scheduled import in
+    scheduled_jobs.py, so both behave the same. Upload-log entries are
+    labelled with `label` and credited to `uploaded_by_id` (None for the
+    schedule).
+
+    Returns a dict of counts. Connection, download and users.csv errors are
+    raised to the caller; a patrons.csv error is logged and returned in
+    result['patrons_error'] instead, since users are already saved by then.
+    """
+    users_path   = f'{ftp_dir}/users.csv'
+    sites_path   = f'{ftp_dir}/sites.csv'
+    patrons_path = f'{ftp_dir}/patrons.csv'
+
+    users_added = users_updated = total_records = 0
+    sites_added = sites_updated = sites_total = 0
+    patrons_added = patrons_updated = patrons_total = 0
+
+    ftp = ftplib.FTP_TLS() if use_tls else ftplib.FTP()
+    ftp.connect(ftp_host, port, timeout=30)
+    ftp.login(ftp_username, ftp_password)
+    if use_tls:
+        ftp.prot_p()
+
+    # --- Download all files first, then close FTP ---
+    sites_buf   = io.BytesIO()
+    patrons_buf = io.BytesIO()
+    user_buf    = io.BytesIO()
+
+    try:
+        ftp.retrbinary(f'RETR {sites_path}', sites_buf.write)
+    except ftplib.error_perm:
+        sites_buf = None  # not present on server
+
+    try:
+        ftp.retrbinary(f'RETR {patrons_path}', patrons_buf.write)
+    except ftplib.error_perm:
+        patrons_buf = None  # not present on server
+
+    ftp.retrbinary(f'RETR {users_path}', user_buf.write)
+    ftp.quit()
+
+    # --- Process sites.csv ---
+    if sites_buf is not None:
+        sites_buf.seek(0)
+        site_rows   = list(csv.DictReader(sites_buf.read().decode('utf-8').splitlines()))
+        sites_total = len(site_rows)
+        sites_added, sites_updated = _process_sites_rows(site_rows)
+        db.session.commit()
+        db.session.add(BulkUploadLog(
+            filename=f'[{label} Sites] sites.csv',
+            uploaded_by_id=uploaded_by_id,
+            total_records=sites_total,
+            users_added=sites_added,
+            users_updated=sites_updated,
+            status='success'
+        ))
+        db.session.commit()
+
+    user_buf.seek(0)
+    rows = list(csv.DictReader(user_buf.read().decode('UTF-8').splitlines()))
+    total_records = len(rows)
+
+    # First pass: validate all rows and collect emails
+    csv_emails = set()
+    for row in rows:
+        if not all([row.get('first_name'), row.get('last_name'), row.get('email'),
+                    row.get('role_id'), row.get('site_name'), row.get('rm_num')]):
+            raise ValueError('Some rows in the CSV file are missing required fields.')
+        site = _find_site(row['site_name'])
+        if not site:
+            raise ValueError(f"Site '{row['site_name'].strip()}' not found. Please verify the CSV file.")
+        csv_emails.add(row['email'].strip().lower())
+
+    # Second pass: upsert users
+    _ftp_key = current_app.config['ENCRYPTION_KEY']
+    for row in rows:
+        site = _find_site(row['site_name'])
+        existing_user = User.query.filter_by(email_hash=hash_email(row['email'].strip(), _ftp_key)).first()
+        if existing_user:
+            existing_user.first_name  = row['first_name']
+            existing_user.middle_name = row.get('middle_name') or None
+            existing_user.last_name   = row['last_name']
+            existing_user.rm_num      = row.get('rm_num') or existing_user.rm_num
+            existing_user.role_id     = int(row['role_id'])
+            existing_user.site_id     = site.id
+            existing_user.status      = row.get('status') or 'Active'
+            users_updated += 1
+        else:
+            db.session.add(User(
+                first_name=row['first_name'],
+                middle_name=row.get('middle_name', None),
+                last_name=row['last_name'],
+                email=row['email'].strip(),
+                status=row.get('status', 'Active'),
+                password_hash=generate_password_hash(secrets.token_urlsafe(16)),
+                rm_num=row.get('rm_num', None),
+                role_id=row['role_id'],
+                site_id=site.id
+            ))
+            users_added += 1
+
+    # Third pass: deactivate users absent from the CSV
+    users_deactivated = 0
+    for user in User.query.filter(User.status == 'Active').all():
+        if user.email.strip().lower() not in csv_emails:
+            user.status = 'Inactive'
+            users_deactivated += 1
+
+    db.session.commit()
+
+    db.session.add(BulkUploadLog(
+        filename=f'[{label}] users.csv',
+        uploaded_by_id=uploaded_by_id,
+        total_records=total_records,
+        users_added=users_added,
+        users_updated=users_updated,
+        status='success'
+    ))
+    db.session.commit()
+
+    # --- Process patrons.csv (non-fatal: errors are logged but don't abort) ---
+    patrons_error = None
+    if patrons_buf is not None:
+        try:
+            patrons_buf.seek(0)
+            patron_rows   = list(csv.DictReader(patrons_buf.read().decode('utf-8').splitlines()))
+            patrons_total = len(patron_rows)
+            patrons_added, patrons_updated = _process_patrons_rows(patron_rows)
+            db.session.commit()
+            db.session.add(BulkUploadLog(
+                filename=f'[{label} Patrons] patrons.csv',
+                uploaded_by_id=uploaded_by_id,
+                total_records=patrons_total,
+                users_added=patrons_added,
+                users_updated=patrons_updated,
+                status='success'
+            ))
+            db.session.commit()
+        except Exception as pe:
+            db.session.rollback()
+            patrons_error = str(pe)
+            db.session.add(BulkUploadLog(
+                filename=f'[{label} Patrons] patrons.csv',
+                uploaded_by_id=uploaded_by_id,
+                total_records=patrons_total,
+                users_added=patrons_added,
+                users_updated=patrons_updated,
+                status='error',
+                error_message=patrons_error
+            ))
+            db.session.commit()
+
+    return dict(
+        users_added=users_added, users_updated=users_updated,
+        users_deactivated=users_deactivated, total_records=total_records,
+        sites_added=sites_added, sites_updated=sites_updated, sites_total=sites_total,
+        patrons_added=patrons_added, patrons_updated=patrons_updated,
+        patrons_total=patrons_total, patrons_error=patrons_error,
+    )
+
+
 @routes_blueprint.route('/ftp-upload-users', methods=['POST'])
 @login_required
 def ftp_bulk_upload_users():
@@ -1358,160 +1562,20 @@ def ftp_bulk_upload_users():
         import posixpath as _pp
         ftp_path = _pp.dirname(ftp_path)
     ftp_dir = ftp_path.rstrip('/')
-    users_path   = f'{ftp_dir}/users.csv'
-    sites_path   = f'{ftp_dir}/sites.csv'
-    patrons_path = f'{ftp_dir}/patrons.csv'
-
-    users_added = users_updated = total_records = 0
-    sites_added = sites_updated = sites_total = 0
-    patrons_added = patrons_updated = patrons_total = 0
 
     try:
-        ftp = ftplib.FTP_TLS() if use_tls else ftplib.FTP()
-        ftp.connect(ftp_host, port, timeout=30)
-        ftp.login(ftp_username, ftp_password)
-        if use_tls:
-            ftp.prot_p()
+        r = _ftp_import(ftp_host, port, ftp_username, ftp_password, ftp_dir, use_tls, current_user.id)
 
-        # --- Download all files first, then close FTP ---
-        sites_buf   = io.BytesIO()
-        patrons_buf = io.BytesIO()
-        user_buf    = io.BytesIO()
-
-        try:
-            ftp.retrbinary(f'RETR {sites_path}', sites_buf.write)
-        except ftplib.error_perm:
-            sites_buf = None  # not present on server
-
-        try:
-            ftp.retrbinary(f'RETR {patrons_path}', patrons_buf.write)
-        except ftplib.error_perm:
-            patrons_buf = None  # not present on server
-
-        ftp.retrbinary(f'RETR {users_path}', user_buf.write)
-        ftp.quit()
-
-        # --- Process sites.csv ---
-        if sites_buf is not None:
-            sites_buf.seek(0)
-            site_rows   = list(csv.DictReader(sites_buf.read().decode('utf-8').splitlines()))
-            sites_total = len(site_rows)
-            sites_added, sites_updated = _process_sites_rows(site_rows)
-            db.session.commit()
-            db.session.add(BulkUploadLog(
-                filename='[FTP Sites] sites.csv',
-                uploaded_by_id=current_user.id,
-                total_records=sites_total,
-                users_added=sites_added,
-                users_updated=sites_updated,
-                status='success'
-            ))
-            db.session.commit()
-
-        user_buf.seek(0)
-        rows = list(csv.DictReader(user_buf.read().decode('UTF-8').splitlines()))
-        total_records = len(rows)
-
-        # First pass: validate all rows and collect emails
-        csv_emails = set()
-        for row in rows:
-            if not all([row.get('first_name'), row.get('last_name'), row.get('email'),
-                        row.get('role_id'), row.get('site_name'), row.get('rm_num')]):
-                raise ValueError('Some rows in the CSV file are missing required fields.')
-            site = _find_site(row['site_name'])
-            if not site:
-                raise ValueError(f"Site '{row['site_name'].strip()}' not found. Please verify the CSV file.")
-            csv_emails.add(row['email'].strip().lower())
-
-        # Second pass: upsert users
-        _ftp_key = current_app.config['ENCRYPTION_KEY']
-        for row in rows:
-            site = _find_site(row['site_name'])
-            existing_user = User.query.filter_by(email_hash=hash_email(row['email'].strip(), _ftp_key)).first()
-            if existing_user:
-                existing_user.first_name  = row['first_name']
-                existing_user.middle_name = row.get('middle_name') or None
-                existing_user.last_name   = row['last_name']
-                existing_user.rm_num      = row.get('rm_num') or existing_user.rm_num
-                existing_user.role_id     = int(row['role_id'])
-                existing_user.site_id     = site.id
-                existing_user.status      = row.get('status') or 'Active'
-                users_updated += 1
-            else:
-                db.session.add(User(
-                    first_name=row['first_name'],
-                    middle_name=row.get('middle_name', None),
-                    last_name=row['last_name'],
-                    email=row['email'].strip(),
-                    status=row.get('status', 'Active'),
-                    password_hash=generate_password_hash(secrets.token_urlsafe(16)),
-                    rm_num=row.get('rm_num', None),
-                    role_id=row['role_id'],
-                    site_id=site.id
-                ))
-                users_added += 1
-
-        # Third pass: deactivate users absent from the CSV
-        users_deactivated = 0
-        for user in User.query.filter(User.status == 'Active').all():
-            if user.email.strip().lower() not in csv_emails:
-                user.status = 'Inactive'
-                users_deactivated += 1
-
-        db.session.commit()
-
-        db.session.add(BulkUploadLog(
-            filename='[FTP] users.csv',
-            uploaded_by_id=current_user.id,
-            total_records=total_records,
-            users_added=users_added,
-            users_updated=users_updated,
-            status='success'
-        ))
-        db.session.commit()
-
-        # --- Process patrons.csv (non-fatal: errors are logged but don't abort) ---
-        patrons_error = None
-        if patrons_buf is not None:
-            try:
-                patrons_buf.seek(0)
-                patron_rows   = list(csv.DictReader(patrons_buf.read().decode('utf-8').splitlines()))
-                patrons_total = len(patron_rows)
-                patrons_added, patrons_updated = _process_patrons_rows(patron_rows)
-                db.session.commit()
-                db.session.add(BulkUploadLog(
-                    filename='[FTP Patrons] patrons.csv',
-                    uploaded_by_id=current_user.id,
-                    total_records=patrons_total,
-                    users_added=patrons_added,
-                    users_updated=patrons_updated,
-                    status='success'
-                ))
-                db.session.commit()
-            except Exception as pe:
-                db.session.rollback()
-                patrons_error = str(pe)
-                db.session.add(BulkUploadLog(
-                    filename='[FTP Patrons] patrons.csv',
-                    uploaded_by_id=current_user.id,
-                    total_records=patrons_total,
-                    users_added=patrons_added,
-                    users_updated=patrons_updated,
-                    status='error',
-                    error_message=patrons_error
-                ))
-                db.session.commit()
-
-        msg = f'FTP import successful: {users_added} users added, {users_updated} updated.'
-        if users_deactivated:
-            msg += f' {users_deactivated} marked Inactive (not in file).'
-        if sites_total:
-            msg += f' Sites: {sites_added} added, {sites_updated} updated.'
-        if patrons_total and not patrons_error:
-            msg += f' Patrons: {patrons_added} added, {patrons_updated} updated.'
+        msg = f"FTP import successful: {r['users_added']} users added, {r['users_updated']} updated."
+        if r['users_deactivated']:
+            msg += f" {r['users_deactivated']} marked Inactive (not in file)."
+        if r['sites_total']:
+            msg += f" Sites: {r['sites_added']} added, {r['sites_updated']} updated."
+        if r['patrons_total'] and not r['patrons_error']:
+            msg += f" Patrons: {r['patrons_added']} added, {r['patrons_updated']} updated."
         flash(msg, 'success')
-        if patrons_error:
-            current_app.logger.error(f'FTP patrons import error: {patrons_error}')
+        if r['patrons_error']:
+            current_app.logger.error(f"FTP patrons import error: {r['patrons_error']}")
             flash('Patrons import encountered errors. Check the upload log for details.', 'warning')
 
     except (ftplib.Error, OSError, EOFError, UnicodeDecodeError, ValueError) as e:
@@ -1535,9 +1599,6 @@ def ftp_bulk_upload_users():
             db.session.add(BulkUploadLog(
                 filename='[FTP] users.csv',
                 uploaded_by_id=current_user.id,
-                total_records=total_records,
-                users_added=users_added,
-                users_updated=users_updated,
                 status='error',
                 error_message=friendly
             ))
@@ -1833,6 +1894,13 @@ def delete_role(role_id):
         return redirect(url_for('routes.roles'))
     
     role = db.get_or_404(Role, role_id)
+    in_use = _in_use_message('role', [
+        (User.query.filter_by(role_id=role.id).count(), 'user'),
+        (Patron.query.filter_by(role_id=role.id).count(), 'patron'),
+    ])
+    if in_use:
+        flash(in_use, 'danger')
+        return redirect(url_for('routes.roles'))
     db.session.delete(role)
     db.session.commit()
     flash('Role deleted successfully!', 'warning')
@@ -1964,6 +2032,14 @@ def edit_site(site_id):
 def delete_site(site_id):
     is_admin()  # Ensure only admins can access this route
     site = db.get_or_404(Site, site_id)
+    in_use = _in_use_message('site', [
+        (User.query.filter_by(site_id=site.id).count(), 'user'),
+        (Patron.query.filter_by(site_id=site.id).count(), 'patron'),
+        (Device.query.filter_by(site_id=site.id).count(), 'device'),
+    ])
+    if in_use:
+        flash(in_use, 'danger')
+        return redirect(url_for('routes.sites'))
     db.session.delete(site)
     db.session.commit()
     flash('Site deleted successfully!', 'warning')
@@ -2121,8 +2197,8 @@ def devices():
 
     search = request.args.get('search', '').strip()
     default_site = '' if current_user.is_admin else str(current_user.site_id)
-    site_filter = request.args.get('site_filter', default_site)
-    category_filter = request.args.get('category_filter', '')
+    site_filter = _id_arg('site_filter', default_site)
+    category_filter = _id_arg('category_filter')
     availability_filter = request.args.get('availability_filter', '')
     per_page = request.args.get('per_page', 10, type=int)
     page, _, _ = get_page_args(page_parameter='page', per_page_parameter='per_page')
@@ -2320,8 +2396,22 @@ def edit_device(device_id):
         (u.id, u.get_patron_name()) for u in Patron.query.all()
     ]
     form.category_id.choices = [(c.id, c.category_name) for c in Category.query.all()]
+    # Devices saved with a condition that's no longer in the list (e.g. an
+    # older import) stay editable: offer their current value as a choice.
+    condition_values = [value for value, _ in form.device_condition.choices]
+    if device.device_condition and device.device_condition not in condition_values:
+        form.device_condition.choices = list(form.device_condition.choices) + [
+            (device.device_condition, device.device_condition.replace('_', ' ').title())
+        ]
 
     if form.validate_on_submit():
+        duplicate = Device.query.filter(
+            Device.serial_num == form.serial_num.data, Device.id != device.id
+        ).first()
+        if duplicate:
+            flash('Another device already has this serial number.', 'danger')
+            return render_template("edit_device.html", form=form, device=device)
+
         old_snap = _snapshot_device(device)
 
         device.category_id = form.category_id.data
@@ -2333,7 +2423,8 @@ def edit_device(device_id):
         device.comments = form.comments.data
         device.site_id = form.site_id.data
         device.assigned_to_id = form.assigned_to_id.data if form.assigned_to_id.data != 0 else None
-        device.chkout_at = form.chkout_at.data
+        # The check-out date is required in the database: a blank field keeps the current date.
+        device.chkout_at = form.chkout_at.data or device.chkout_at
         device.return_at = form.return_at.data
         device.expiration_date = form.expiration_date.data or None
 
@@ -2540,6 +2631,12 @@ def edit_category(category_id):
 def delete_category(category_id):
     is_admin()  # Ensure only admins can access this route
     category = db.get_or_404(Category, category_id)
+    in_use = _in_use_message('category', [
+        (Device.query.filter_by(category_id=category.id).count(), 'device'),
+    ])
+    if in_use:
+        flash(in_use, 'danger')
+        return redirect(url_for('routes.categories'))
     db.session.delete(category)
     db.session.commit()
     flash('Category deleted successfully!', 'warning')
@@ -2951,6 +3048,9 @@ def return_device(device_id):
         abort(403)
     device = db.get_or_404(Device, device_id)
     patron_id = device.assigned_to_id
+    if patron_id is None:
+        flash('This device is not assigned to anyone, so there is nothing to return.', 'info')
+        return redirect(url_for('routes.devices'))
     device.return_at = datetime.now(timezone.utc)
     db.session.commit()
     flash('Return date set successfully.', 'success')
@@ -2989,8 +3089,8 @@ def bulk_upload_devices():
                                current_page_name='Bulk Upload Devices',
                                current_path=request.path)
 
-    # Must match DeviceForm.device_condition choices in forms.py (the values stored on Device.device_condition).
-    VALID_CONDITIONS = {'new', 'good', 'broken_screen', 'damaged_keyboard', 'not_charging', 'water_damaged', 'lost'}
+    # Same list the device form offers, so every imported device can be edited afterwards.
+    VALID_CONDITIONS = [value for value, _ in DEVICE_CONDITIONS]
     errors = []
     devices_added = 0
     devices_updated = 0

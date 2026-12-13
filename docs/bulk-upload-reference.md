@@ -120,7 +120,7 @@ A device is matched to an existing record by `serial_num`. When a match is found
 | `serial_num` | Required | Unique serial number. Used to match existing devices. | SN-2024-0001 |
 | `brand_name` | Required | Manufacturer. | Dell |
 | `model_name` | Required | Model. | Latitude 5420 |
-| `device_condition` | Required | One of: `new`, `good`, `broken_screen`, `damaged_keyboard`, `not_charging`, `water_damaged`, `lost` | good |
+| `device_condition` | Required | One of: `new`, `used`, `damaged`, `refurbished` (the same choices as the device form) | used |
 | `site_name` | Required | Must match an existing site's name exactly (case-insensitive). | Lincoln Elementary School |
 | `device_tag` | Optional | Asset tag or label. | TAG-001 |
 | `badge_id` | Optional | Patron badge ID to assign the device to. | 12345 |
@@ -132,7 +132,7 @@ A device is matched to an existing record by `serial_num`. When a match is found
 
 ```csv
 category_name,serial_num,device_tag,brand_name,model_name,device_condition,site_name,badge_id,return_at,expiration_date,comments
-Laptop,SN-2024-0001,TAG-001,Dell,Latitude 5420,good,Lincoln Elementary School,,,2028-08-01,
+Laptop,SN-2024-0001,TAG-001,Dell,Latitude 5420,used,Lincoln Elementary School,,,2028-08-01,
 Laptop,SN-2024-0002,TAG-002,HP,EliteBook 840,new,Lincoln Elementary School,,,2029-01-15,Assigned to new teacher
-Laptop,SN-2024-0003,TAG-003,Apple,MacBook Air,good,Washington Middle School,,2026-06-15,2027-06-15,End of year return
+Laptop,SN-2024-0003,TAG-003,Apple,MacBook Air,used,Washington Middle School,,2026-06-15,2027-06-15,End of year return
 ```
