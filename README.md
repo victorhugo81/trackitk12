@@ -217,8 +217,16 @@ uv sync
    uv sync
    uv run gunicorn -w 4 "main:create_app()"
    ```
-5. Set up a reverse proxy with Nginx or Apache.
-6. Enable HTTPS — `SESSION_COOKIE_SECURE` is automatically set to `True` in `ProductionConfig`.
+5. Store login rate limits in Redis so they survive restarts and are shared by all Gunicorn workers (the default in-memory storage gives each worker its own counters and resets on every restart):
+   ```bash
+   uv add redis
+   ```
+   ```env
+   RATELIMIT_STORAGE_URI=redis://localhost:6379
+   ```
+6. Scheduled jobs (the FTP import schedule) run in only one Gunicorn worker: the first worker to start takes a lock on `instance/scheduler.lock` and the others skip the scheduler. If another copy of the app uses the same database (for example a dev copy), set `RUN_SCHEDULER=false` in that copy's `.env` so the jobs don't run twice.
+7. Set up a reverse proxy with Nginx or Apache.
+8. Enable HTTPS — `SESSION_COOKIE_SECURE` is automatically set to `True` in `ProductionConfig`.
 
 ---
 

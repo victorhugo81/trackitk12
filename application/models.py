@@ -56,6 +56,7 @@ class User(db.Model, UserMixin):
     status = db.Column(db.String(120), nullable=False)
     password_hash = db.Column(db.String(255), nullable=False)
     failed_attempts = db.Column(db.Integer, default=0)
+    locked_until = db.Column(db.DateTime, nullable=True)  # UTC; set after too many failed logins
     must_change_password = db.Column(db.Boolean, default=False, nullable=False)
     rm_num = db.Column(db.String(45), nullable=True)
     role_id = db.Column(db.Integer, db.ForeignKey('role.id', ondelete='CASCADE'), nullable=False)

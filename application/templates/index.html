@@ -21,7 +21,7 @@
             <div class="col-12 col-sm-6 col-lg-3">
               <label for="site_filter" class="filter-labels text-sm mb-0 text-capitalize">Filter By Site</label>
               <select name="site_filter" id="site_filter" class="form-select-box form-select auto-submit">
-                <option value="">All Sites</option>
+                {% if current_user.is_admin %}<option value="">All Sites</option>{% endif %}
                 {% for site in sites %}
                 <option value="{{ site.id }}" {% if site_filter == site.id|string %}selected{% endif %}>{{ site.site_name }}</option>
                 {% endfor %}

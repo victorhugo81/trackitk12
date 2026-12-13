@@ -162,10 +162,44 @@ def create_app(config_name=None):
     with app.app_context():
         _register_org_ftp_schedule()
 
-    if not scheduler.running:
-        scheduler.start()
+    _start_scheduler(app)
 
     return app
+
+
+def _start_scheduler(app):
+    """Start the background scheduler in exactly one process.
+
+    Gunicorn runs several workers and each one calls create_app(); without this
+    guard every worker would run every scheduled job (e.g. the FTP import) at
+    the same moment. The first process to take an exclusive lock on
+    instance/scheduler.lock runs the scheduler and the others skip it. The lock
+    is released automatically when that process exits, so a replacement worker
+    takes over.
+
+    Set RUN_SCHEDULER=false for an app that should never run jobs, such as a dev
+    copy that shares the production database.
+    """
+    if app.testing or scheduler.running:
+        return
+    if os.environ.get('RUN_SCHEDULER', 'true').strip().lower() in ('0', 'false', 'no', 'off'):
+        return
+    try:
+        import fcntl
+    except ImportError:
+        # Windows has no flock: fall back to starting it (fine for one process).
+        scheduler.start()
+        return
+    os.makedirs(app.instance_path, exist_ok=True)
+    lock_file = open(os.path.join(app.instance_path, 'scheduler.lock'), 'w')
+    try:
+        fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock_file.close()  # another process already runs the scheduler
+        return
+    # Keep the file open (and therefore locked) for the life of this process.
+    app.extensions['scheduler_lock'] = lock_file
+    scheduler.start()
 
 def _register_org_ftp_schedule():
     """Register (or remove) the single org-level FTP cron job based on Organization settings."""

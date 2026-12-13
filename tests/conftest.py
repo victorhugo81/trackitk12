@@ -1,6 +1,8 @@
 """
 Pytest configuration and shared fixtures for the TrackITk12 test suite.
 """
+import uuid
+
 import pytest
 from werkzeug.security import generate_password_hash
 
@@ -165,3 +167,92 @@ def staff_client(app, client):
     _inject_user(app, client, USER_EMAIL)
     yield client
     _clear_session(client)
+
+
+# ---------------------------------------------------------------------------
+# Test-data factory
+# ---------------------------------------------------------------------------
+
+def _uid():
+    return uuid.uuid4().hex[:8]
+
+
+@pytest.fixture()
+def db_objs(app):
+    """Factory for test records; each returns the new record's id."""
+    from main import db
+    from application.models import Category, Device, Patron, Role, Site, User
+    from application.utils import hash_email
+
+    def admin_id():
+        key = app.config['ENCRYPTION_KEY']
+        return User.query.filter_by(email_hash=hash_email(ADMIN_EMAIL, key)).first().id
+
+    def site_id():
+        return Site.query.filter_by(site_name='Test School').first().id
+
+    class Factory:
+        def category(self):
+            with app.app_context():
+                c = Category(category_name=f'Cat {_uid()}')
+                db.session.add(c)
+                db.session.commit()
+                return c.id
+
+        def site(self):
+            with app.app_context():
+                u = _uid()
+                s = Site(site_name=f'Site {u}', site_acronyms=u, site_cds=f'cds-{u}',
+                         site_code=f'code-{u}', site_address='1 Main St', site_type='High School')
+                db.session.add(s)
+                db.session.commit()
+                return s.id
+
+        def role(self):
+            """A deletable role: roles 1-5 are protected, so make sure the id is above 5."""
+            with app.app_context():
+                while True:
+                    r = Role(role_name=f'Role {_uid()}')
+                    db.session.add(r)
+                    db.session.commit()
+                    if r.id > 5:
+                        return r.id
+
+        def user(self, role_id=None, site=None, **kw):
+            with app.app_context():
+                u = User(first_name='Test', last_name=_uid(), email=f'{_uid()}@example.com',
+                         status='Active', password_hash=generate_password_hash('x'),
+                         role_id=role_id or Role.query.filter_by(role_name='Staff').first().id,
+                         site_id=site or site_id(), **kw)
+                db.session.add(u)
+                db.session.commit()
+                return u.id
+
+        def patron(self, role_id=None, site=None):
+            with app.app_context():
+                p = Patron(badge_id=_uid(), first_name='Pat', last_name='Ron',
+                           email=f'{_uid()}@example.com', grade='5', status='Active', rm_num='1',
+                           role_id=role_id or Role.query.filter_by(role_name='Staff').first().id,
+                           site_id=site or site_id())
+                db.session.add(p)
+                db.session.commit()
+                return p.id
+
+        def device(self, category=None, site=None, user=None, **kw):
+            with app.app_context():
+                d = Device(category_id=category or self.category(), serial_num=f'SN-{_uid()}',
+                           brand_name='Dell', model_name='Latitude',
+                           device_condition=kw.pop('device_condition', 'new'),
+                           site_id=site or site_id(), user_id=user or admin_id(), **kw)
+                db.session.add(d)
+                db.session.commit()
+                return d.id
+
+        def get(self, model, pk):
+            with app.app_context():
+                obj = db.session.get(model, pk)
+                if obj is not None:
+                    db.session.expunge(obj)
+                return obj
+
+    return Factory()

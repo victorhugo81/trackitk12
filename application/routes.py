@@ -10,7 +10,7 @@ from .utils import validate_password, validate_file_upload, encrypt_mail_passwor
 from .email_utils import send_temp_password_email, send_password_updated_email
 from main import db, login_manager, mail, limiter, scheduler, cache
 from flask_mail import Message
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import time, os, re, csv, logging, secrets, ftplib, io, socket
 from sqlalchemy.sql import func
 from sqlalchemy import case
@@ -56,6 +56,59 @@ def _in_use_message(kind, counts):
         return None
     return (f"This {kind} can't be deleted because it is still used by {', '.join(parts)}. "
             f"Move or remove those first.")
+
+
+# ── Site access ──────────────────────────────────────────────────────────────
+# Admins see every site. Everyone else only sees the devices, patrons and
+# dashboard numbers of their own site; these helpers enforce that on the
+# server, so editing a URL or form can't get around it.
+
+def _site_limit():
+    """The one site the current user may see, or None for admins (all sites)."""
+    return None if current_user.is_admin else current_user.site_id
+
+
+def _site_filter_arg():
+    """The dashboard/list page site filter: any site for admins, always their own for others."""
+    limit = _site_limit()
+    return _id_arg('site_filter') if limit is None else str(limit)
+
+
+def _require_site_access(site_id):
+    """403 unless the current user may see records that belong to `site_id`."""
+    limit = _site_limit()
+    if limit is not None and site_id != limit:
+        abort(403)
+
+
+def _visible_patrons():
+    """Patron query limited to the sites the current user may see."""
+    limit = _site_limit()
+    return Patron.query.filter(Patron.site_id == limit) if limit is not None else Patron.query
+
+
+def _assignable_patron(patron_id, current=None):
+    """Check a patron id posted from a device form. 0/None means unassigned.
+
+    The user must be able to see the patron's site; keeping the device's
+    `current` assignment unchanged is always allowed.
+    """
+    if not patron_id:
+        return None
+    if patron_id == current:
+        return patron_id
+    patron = db.session.get(Patron, patron_id)
+    if patron is None:
+        abort(400)
+    _require_site_access(patron.site_id)
+    return patron.id
+
+
+def _visible_sites():
+    """Sites for dropdowns: all of them for admins, only their own for others."""
+    query = Site.query.order_by(Site.site_name)
+    limit = _site_limit()
+    return query.filter(Site.id == limit).all() if limit is not None else query.all()
 
 
 @routes_blueprint.app_context_processor
@@ -106,7 +159,7 @@ def enforce_password_change():
 @login_required
 def set_password():
     org = db.session.get(Organization, 1)
-    organization_name = org.organization_name if org else 'AssistITk12'
+    organization_name = org.organization_name if org else 'TrackITk12'
 
     if request.method == 'POST':
         new_password     = request.form.get('new_password', '').strip()
@@ -142,19 +195,7 @@ def set_password():
 
 
 # ****************** Login Setup *******************************
-@login_manager.user_loader
-def load_user(user_id):
-    """
-    Flask-Login user loader callback.
-    Loads a user from the database for session management.
-    
-    Args:
-        user_id (str): The user ID to load from database
-        
-    Returns:
-        User: The User object for the specified ID
-    """
-    return db.session.get(User, int(user_id))
+# The Flask-Login user loader lives in main.py (load_user), next to login_manager.
 
 # ****************** Admin *******************************
 def is_admin():
@@ -202,6 +243,19 @@ def forbidden_error(error):
 # registered — prevents timing-based account/email enumeration.
 _LOGIN_DUMMY_HASH = generate_password_hash(secrets.token_urlsafe(32))
 
+# Failed logins in a row before an account is locked, and how long the lock
+# lasts. Locks expire on their own, so nobody can lock a person out for good
+# just by guessing wrong passwords against their email address.
+LOCKOUT_ATTEMPTS = 5
+LOCKOUT_MINUTES = 15
+
+
+def _as_utc(dt):
+    """Treat a naive datetime from the database as UTC."""
+    if dt is not None and dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
 
 # ****************** Login Page *******************************
 @routes_blueprint.route('/login', methods=['GET', 'POST'])
@@ -225,21 +279,32 @@ def login():
         key = current_app.config['ENCRYPTION_KEY']
         user = User.query.filter_by(email_hash=hash_email(form.email.data.strip(), key)).first()
         if user:
+            now = datetime.now(timezone.utc)
+            locked_until = _as_utc(user.locked_until)
+            locked = locked_until is not None and locked_until > now
+            if not locked and (user.failed_attempts or 0) >= LOCKOUT_ATTEMPTS:
+                # The lock has run out (or dates from before locks expired): start over.
+                user.failed_attempts = 0
+                user.locked_until = None
             if user.status != 'Active':
                 flash('Login failed. Please check your credentials.', 'danger')
-            elif user.failed_attempts >= 5:
-                flash('Account locked due to too many failed login attempts. Please contact your administrator.', 'danger')
+            elif locked:
+                flash(f'Account temporarily locked due to too many failed login attempts. '
+                      f'Try again in {LOCKOUT_MINUTES} minutes or contact your administrator.', 'danger')
             elif check_password_hash(user.password_hash, form.password.data):
                 # Regenerate session to prevent session fixation attacks
                 session.clear()
                 login_user(user)
                 user.failed_attempts = 0
+                user.locked_until = None
                 db.session.commit()
                 return redirect(url_for('routes.index'))
             else:
-                user.failed_attempts += 1
-                db.session.commit()
+                user.failed_attempts = (user.failed_attempts or 0) + 1
+                if user.failed_attempts >= LOCKOUT_ATTEMPTS:
+                    user.locked_until = now + timedelta(minutes=LOCKOUT_MINUTES)
                 flash('Login failed. Please check your credentials.', 'danger')
+            db.session.commit()  # saves the attempt count / expired-lock reset
         else:
             # No account with this email — still run a password hash
             # comparison so response time matches the "wrong password"
@@ -514,14 +579,13 @@ def test_email():
 @login_required
 def index():
     # Filter options for dropdowns
-    sites = Site.query.order_by(Site.site_name).all()
+    sites = _visible_sites()
     roles = Role.query.order_by(Role.role_name).all()
     categories = Category.query.order_by(Category.category_name).all()
     grades = [r[0] for r in db.session.query(Patron.grade).distinct().order_by(Patron.grade).all()]
 
     # Active filter values — default site to current user's site unless admin
-    default_site = '' if current_user.is_admin else str(current_user.site_id)
-    site_filter = _id_arg('site_filter', default_site)
+    site_filter = _site_filter_arg()
     grade_filter = request.args.get('grade_filter', '')
     role_filter = _id_arg('role_filter')
     category_filter = _id_arg('category_filter')
@@ -852,8 +916,9 @@ def edit_user(user_id):
             changes_made = True
         # Saving a locked-out user as Active unlocks them, even if their
         # status was already Active (lockout doesn't change the status).
-        if form.status.data == 'Active' and (user.failed_attempts or 0) > 0:
+        if form.status.data == 'Active' and ((user.failed_attempts or 0) > 0 or user.locked_until):
             user.failed_attempts = 0
+            user.locked_until = None
             changes_made = True
         if user.rm_num != form.rm_num.data:
             user.rm_num = form.rm_num.data
@@ -969,6 +1034,22 @@ def _find_site(name):
     )
 
 
+def _deactivate_users_not_in(email_hashes, keep_user_id=None):
+    """Set Active users whose email isn't in an import to Inactive.
+
+    Admins and the person running the import (`keep_user_id`) are never
+    deactivated, so a users.csv that leaves them out can't lock everyone
+    out of the app. Returns how many users were deactivated.
+    """
+    admin_role_ids = [r.id for r in Role.query.filter(func.lower(Role.role_name) == 'admin')]
+    query = User.query.filter(User.status == 'Active', ~User.email_hash.in_(list(email_hashes)))
+    if admin_role_ids:
+        query = query.filter(~User.role_id.in_(admin_role_ids))
+    if keep_user_id is not None:
+        query = query.filter(User.id != keep_user_id)
+    return query.update({'status': 'Inactive'}, synchronize_session=False)
+
+
 def _process_sites_rows(rows):
     """Upsert sites from a list of CSV row dicts. Returns (added, updated).
 
@@ -1024,51 +1105,127 @@ def _process_sites_rows(rows):
     return added, updated
 
 
-def _process_patrons_rows(rows):
-    """Upsert patrons from a list of CSV row dicts. Returns (added, updated)."""
+PATRON_REQUIRED = ['badge_id', 'first_name', 'last_name', 'email', 'grade', 'status', 'rm_num', 'role_name', 'site_name']
+USER_REQUIRED = ['first_name', 'last_name', 'email', 'role_id', 'site_name', 'rm_num']
+
+
+def _cell(row, name):
+    """A CSV cell with surrounding spaces removed ('' if the column is missing or empty)."""
+    return (row.get(name) or '').strip()
+
+
+def _import_patrons(rows):
+    """Add or update patrons from patrons.csv rows, matched on badge_id.
+
+    Used by every patron import (CSV upload pages and FTP). A bad row is
+    skipped, not fatal. Returns (added, updated, errors): errors is a list of
+    {'row': n, 'badge_id': ..., 'reasons': [...]} with spreadsheet row
+    numbers (the header is row 1). The caller commits.
+    """
     added = updated = 0
-    required = ['badge_id', 'first_name', 'last_name', 'email', 'grade', 'status', 'rm_num', 'role_name', 'site_name']
-    for i, row in enumerate(rows, 1):
-        missing = [f for f in required if not row.get(f)]
+    errors = []
+    for row_num, row in enumerate(rows, start=2):
+        reasons = []
+        missing = [c for c in PATRON_REQUIRED if not _cell(row, c)]
         if missing:
-            raise ValueError(f"Row {i}: missing required fields: {', '.join(missing)}")
-        role = Role.query.filter_by(role_name=row['role_name'].strip()).first()
-        if not role:
-            raise ValueError(f"Row {i}: role '{row['role_name']}' not found.")
-        site = _find_site(row['site_name'])
-        if not site:
-            raise ValueError(f"Row {i}: site '{row['site_name'].strip()}' not found.")
-        patron = Patron.query.filter_by(badge_id=row['badge_id'].strip()).first()
+            reasons.append(f"Missing required fields: {', '.join(missing)}")
+        role_name, site_name = _cell(row, 'role_name'), _cell(row, 'site_name')
+        role = Role.query.filter(func.lower(Role.role_name) == role_name.lower()).first() if role_name else None
+        if role_name and not role:
+            reasons.append(f"Role '{role_name}' not found.")
+        site = _find_site(site_name) if site_name else None
+        if site_name and not site:
+            reasons.append(f"Site '{site_name}' not found.")
+        if reasons:
+            errors.append({'row': row_num, 'badge_id': _cell(row, 'badge_id'), 'reasons': reasons})
+            continue
+
+        fields = dict(
+            first_name=_cell(row, 'first_name'),
+            middle_name=_cell(row, 'middle_name') or None,
+            last_name=_cell(row, 'last_name'),
+            email=_cell(row, 'email'),
+            grade=_cell(row, 'grade'),
+            status=_cell(row, 'status'),
+            rm_num=_cell(row, 'rm_num'),
+            guardian_name=_cell(row, 'guardian_name') or None,
+            phone=_cell(row, 'phone') or None,
+            role_id=role.id,
+            site_id=site.id,
+        )
+        patron = Patron.query.filter_by(badge_id=_cell(row, 'badge_id')).first()
         if patron:
-            patron.first_name    = row['first_name'].strip()
-            patron.middle_name   = row.get('middle_name', '').strip() or None
-            patron.last_name     = row['last_name'].strip()
-            patron.email         = row['email'].strip()
-            patron.grade         = row['grade'].strip()
-            patron.status        = row['status'].strip()
-            patron.rm_num        = row['rm_num'].strip()
-            patron.guardian_name = row.get('guardian_name', '').strip() or None
-            patron.phone         = row.get('phone', '').strip() or None
-            patron.role_id       = role.id
-            patron.site_id       = site.id
+            for attr, value in fields.items():
+                setattr(patron, attr, value)
             updated += 1
         else:
-            db.session.add(Patron(
-                badge_id     = row['badge_id'].strip(),
-                first_name   = row['first_name'].strip(),
-                middle_name  = row.get('middle_name', '').strip() or None,
-                last_name    = row['last_name'].strip(),
-                email        = row['email'].strip(),
-                grade        = row['grade'].strip(),
-                status       = row['status'].strip(),
-                rm_num       = row['rm_num'].strip(),
-                guardian_name= row.get('guardian_name', '').strip() or None,
-                phone        = row.get('phone', '').strip() or None,
-                role_id      = role.id,
-                site_id      = site.id,
+            db.session.add(Patron(badge_id=_cell(row, 'badge_id'), **fields))
+            added += 1
+    return added, updated, errors
+
+
+def _patron_errors_text(errors):
+    """One line per skipped patron row, for the upload log."""
+    return '\n'.join(f"Row {e['row']} ({e['badge_id']}): {'; '.join(e['reasons'])}" for e in errors)
+
+
+def _import_users(rows, keep_user_id=None):
+    """Add or update staff users from users.csv rows, matched on email, then
+    deactivate Active users missing from the file (never admins or
+    `keep_user_id`, see _deactivate_users_not_in).
+
+    Used by the CSV upload and the FTP import (button and schedule). The whole
+    file is checked first: any bad row raises ValueError before anything
+    changes. New users get a random password they must replace on first
+    login. Returns (added, updated, deactivated). The caller commits.
+    """
+    key = current_app.config['ENCRYPTION_KEY']
+    valid_role_ids = {r.id for r in Role.query.with_entities(Role.id)}
+    site_ids = {}
+    for row_num, row in enumerate(rows, start=2):
+        missing = [c for c in USER_REQUIRED if not _cell(row, c)]
+        if missing:
+            raise ValueError(f"Row {row_num}: missing required fields: {', '.join(missing)}")
+        role_id = _cell(row, 'role_id')
+        if not role_id.isdigit() or int(role_id) not in valid_role_ids:
+            raise ValueError(f"Row {row_num}: role_id '{role_id}' is not an existing role.")
+        site_name = _cell(row, 'site_name')
+        if site_name not in site_ids:
+            site = _find_site(site_name)
+            if not site:
+                raise ValueError(f"Row {row_num}: site '{site_name}' not found. Please verify the CSV file.")
+            site_ids[site_name] = site.id
+
+    added = updated = 0
+    for row in rows:
+        email = _cell(row, 'email')
+        fields = dict(
+            first_name=_cell(row, 'first_name'),
+            middle_name=_cell(row, 'middle_name') or None,
+            last_name=_cell(row, 'last_name'),
+            rm_num=_cell(row, 'rm_num'),
+            role_id=int(_cell(row, 'role_id')),
+            site_id=site_ids[_cell(row, 'site_name')],
+            status=_cell(row, 'status') or 'Active',
+        )
+        user = User.query.filter_by(email_hash=hash_email(email, key)).first()
+        if user:
+            for attr, value in fields.items():
+                setattr(user, attr, value)
+            updated += 1
+        else:
+            db.session.add(User(
+                email=email,
+                password_hash=generate_password_hash(secrets.token_urlsafe(16)),
+                must_change_password=True,
+                **fields,
             ))
             added += 1
-    return added, updated
+
+    db.session.flush()
+    deactivated = _deactivate_users_not_in(
+        [hash_email(_cell(row, 'email'), key) for row in rows], keep_user_id=keep_user_id)
+    return added, updated, deactivated
 
 
 # ****************** Import Bulk Users *******************************
@@ -1124,51 +1281,7 @@ def bulk_upload_users():
                 flash_messages.append(f'Sites: {added} added, {updated} updated.')
 
             elif is_patrons:
-                required_cols = ['badge_id', 'first_name', 'last_name', 'email', 'grade', 'status', 'rm_num', 'role_name', 'site_name']
-                row_errors = []
-                for i, row in enumerate(rows, start=2):
-                    missing = [c for c in required_cols if not row.get(c, '').strip()]
-                    if missing:
-                        row_errors.append(f"Row {i}: missing {', '.join(missing)}")
-                        continue
-                    role = Role.query.filter(db.func.lower(Role.role_name) == row['role_name'].strip().lower()).first()
-                    site = Site.query.filter(db.func.lower(Site.site_name) == row['site_name'].strip().lower()).first()
-                    if not role:
-                        row_errors.append(f"Row {i}: role '{row['role_name']}' not found.")
-                        continue
-                    if not site:
-                        row_errors.append(f"Row {i}: site '{row['site_name']}' not found.")
-                        continue
-                    patron = Patron.query.filter_by(badge_id=row['badge_id'].strip()).first()
-                    if patron:
-                        patron.first_name    = row['first_name'].strip()
-                        patron.middle_name   = row.get('middle_name', '').strip() or None
-                        patron.last_name     = row['last_name'].strip()
-                        patron.email         = row['email'].strip()
-                        patron.grade         = row['grade'].strip()
-                        patron.status        = row['status'].strip()
-                        patron.rm_num        = row['rm_num'].strip()
-                        patron.guardian_name = row.get('guardian_name', '').strip() or None
-                        patron.phone         = row.get('phone', '').strip() or None
-                        patron.role_id       = role.id
-                        patron.site_id       = site.id
-                        updated += 1
-                    else:
-                        db.session.add(Patron(
-                            badge_id     = row['badge_id'].strip(),
-                            first_name   = row['first_name'].strip(),
-                            middle_name  = row.get('middle_name', '').strip() or None,
-                            last_name    = row['last_name'].strip(),
-                            email        = row['email'].strip(),
-                            grade        = row['grade'].strip(),
-                            status       = row['status'].strip(),
-                            rm_num       = row['rm_num'].strip(),
-                            guardian_name= row.get('guardian_name', '').strip() or None,
-                            phone        = row.get('phone', '').strip() or None,
-                            role_id      = role.id,
-                            site_id      = site.id,
-                        ))
-                        added += 1
+                added, updated, row_errors = _import_patrons(rows)
                 db.session.commit()
                 db.session.add(BulkUploadLog(
                     filename=f'[Patrons] {filename}',
@@ -1177,7 +1290,7 @@ def bulk_upload_users():
                     users_added=added,
                     users_updated=updated,
                     status='success' if not row_errors else 'error',
-                    error_message='\n'.join(row_errors) if row_errors else None
+                    error_message=_patron_errors_text(row_errors) or None
                 ))
                 db.session.commit()
                 msg = f'Patrons: {added} added, {updated} updated.'
@@ -1186,57 +1299,7 @@ def bulk_upload_users():
                 flash_messages.append(msg)
 
             else:
-                # Build site lookup cache and validate all rows
-                csv_emails = set()
-                site_cache = {}
-                for row in rows:
-                    if not all([row.get('first_name'), row.get('last_name'), row.get('email'),
-                                row.get('role_id'), row.get('site_name'), row.get('rm_num')]):
-                        raise ValueError('Some rows in the CSV file are missing required fields.')
-                    name = row['site_name'].strip()
-                    if name not in site_cache:
-                        site = _find_site(name)
-                        if not site:
-                            raise ValueError(f"Site '{name}' not found. Please verify the CSV file.")
-                        site_cache[name] = site.id
-                    csv_emails.add(row['email'].strip())
-
-                # Upsert users
-                _key = current_app.config['ENCRYPTION_KEY']
-                for row in rows:
-                    site_id = site_cache[row['site_name'].strip()]
-                    existing_user = User.query.filter_by(email_hash=hash_email(row['email'].strip(), _key)).first()
-                    if existing_user:
-                        existing_user.first_name  = row['first_name']
-                        existing_user.middle_name = row.get('middle_name') or None
-                        existing_user.last_name   = row['last_name']
-                        existing_user.rm_num      = row.get('rm_num') or existing_user.rm_num
-                        existing_user.role_id     = int(row['role_id'])
-                        existing_user.site_id     = site_id
-                        existing_user.status      = row.get('status') or 'Active'
-                        updated += 1
-                    else:
-                        db.session.add(User(
-                            first_name=row['first_name'],
-                            middle_name=row.get('middle_name') or None,
-                            last_name=row['last_name'],
-                            email=row['email'].strip(),
-                            status=row.get('status') or 'Active',
-                            password_hash=generate_password_hash(secrets.token_urlsafe(16)),
-                            must_change_password=True,
-                            rm_num=row.get('rm_num') or None,
-                            role_id=int(row['role_id']),
-                            site_id=site_id
-                        ))
-                        added += 1
-
-                # Flush pending inserts/updates, then deactivate absent users in one SQL UPDATE
-                db.session.flush()
-                csv_email_hashes = [hash_email(e, _key) for e in csv_emails]
-                deactivated = User.query.filter(
-                    User.status == 'Active',
-                    ~User.email_hash.in_(csv_email_hashes)
-                ).update({'status': 'Inactive'}, synchronize_session=False)
+                added, updated, deactivated = _import_users(rows, keep_user_id=current_user.id)
 
                 db.session.commit()
                 db.session.add(BulkUploadLog(
@@ -1366,8 +1429,8 @@ def _ftp_import(ftp_host, port, ftp_username, ftp_password, ftp_dir, use_tls,
     schedule).
 
     Returns a dict of counts. Connection, download and users.csv errors are
-    raised to the caller; a patrons.csv error is logged and returned in
-    result['patrons_error'] instead, since users are already saved by then.
+    raised to the caller. Bad patrons.csv rows are skipped; they are listed in
+    result['patrons_error'] and in the upload log.
     """
     users_path   = f'{ftp_dir}/users.csv'
     sites_path   = f'{ftp_dir}/sites.csv'
@@ -1422,52 +1485,7 @@ def _ftp_import(ftp_host, port, ftp_username, ftp_password, ftp_dir, use_tls,
     rows = list(csv.DictReader(user_buf.read().decode('UTF-8').splitlines()))
     total_records = len(rows)
 
-    # First pass: validate all rows and collect emails
-    csv_emails = set()
-    for row in rows:
-        if not all([row.get('first_name'), row.get('last_name'), row.get('email'),
-                    row.get('role_id'), row.get('site_name'), row.get('rm_num')]):
-            raise ValueError('Some rows in the CSV file are missing required fields.')
-        site = _find_site(row['site_name'])
-        if not site:
-            raise ValueError(f"Site '{row['site_name'].strip()}' not found. Please verify the CSV file.")
-        csv_emails.add(row['email'].strip().lower())
-
-    # Second pass: upsert users
-    _ftp_key = current_app.config['ENCRYPTION_KEY']
-    for row in rows:
-        site = _find_site(row['site_name'])
-        existing_user = User.query.filter_by(email_hash=hash_email(row['email'].strip(), _ftp_key)).first()
-        if existing_user:
-            existing_user.first_name  = row['first_name']
-            existing_user.middle_name = row.get('middle_name') or None
-            existing_user.last_name   = row['last_name']
-            existing_user.rm_num      = row.get('rm_num') or existing_user.rm_num
-            existing_user.role_id     = int(row['role_id'])
-            existing_user.site_id     = site.id
-            existing_user.status      = row.get('status') or 'Active'
-            users_updated += 1
-        else:
-            db.session.add(User(
-                first_name=row['first_name'],
-                middle_name=row.get('middle_name', None),
-                last_name=row['last_name'],
-                email=row['email'].strip(),
-                status=row.get('status', 'Active'),
-                password_hash=generate_password_hash(secrets.token_urlsafe(16)),
-                rm_num=row.get('rm_num', None),
-                role_id=row['role_id'],
-                site_id=site.id
-            ))
-            users_added += 1
-
-    # Third pass: deactivate users absent from the CSV
-    users_deactivated = 0
-    for user in User.query.filter(User.status == 'Active').all():
-        if user.email.strip().lower() not in csv_emails:
-            user.status = 'Inactive'
-            users_deactivated += 1
-
+    users_added, users_updated, users_deactivated = _import_users(rows, keep_user_id=uploaded_by_id)
     db.session.commit()
 
     db.session.add(BulkUploadLog(
@@ -1480,37 +1498,25 @@ def _ftp_import(ftp_host, port, ftp_username, ftp_password, ftp_dir, use_tls,
     ))
     db.session.commit()
 
-    # --- Process patrons.csv (non-fatal: errors are logged but don't abort) ---
+    # --- Process patrons.csv (bad rows are skipped and listed in the upload log) ---
     patrons_error = None
     if patrons_buf is not None:
-        try:
-            patrons_buf.seek(0)
-            patron_rows   = list(csv.DictReader(patrons_buf.read().decode('utf-8').splitlines()))
-            patrons_total = len(patron_rows)
-            patrons_added, patrons_updated = _process_patrons_rows(patron_rows)
-            db.session.commit()
-            db.session.add(BulkUploadLog(
-                filename=f'[{label} Patrons] patrons.csv',
-                uploaded_by_id=uploaded_by_id,
-                total_records=patrons_total,
-                users_added=patrons_added,
-                users_updated=patrons_updated,
-                status='success'
-            ))
-            db.session.commit()
-        except Exception as pe:
-            db.session.rollback()
-            patrons_error = str(pe)
-            db.session.add(BulkUploadLog(
-                filename=f'[{label} Patrons] patrons.csv',
-                uploaded_by_id=uploaded_by_id,
-                total_records=patrons_total,
-                users_added=patrons_added,
-                users_updated=patrons_updated,
-                status='error',
-                error_message=patrons_error
-            ))
-            db.session.commit()
+        patrons_buf.seek(0)
+        patron_rows   = list(csv.DictReader(patrons_buf.read().decode('utf-8').splitlines()))
+        patrons_total = len(patron_rows)
+        patrons_added, patrons_updated, patron_errors = _import_patrons(patron_rows)
+        db.session.commit()
+        patrons_error = _patron_errors_text(patron_errors) or None
+        db.session.add(BulkUploadLog(
+            filename=f'[{label} Patrons] patrons.csv',
+            uploaded_by_id=uploaded_by_id,
+            total_records=patrons_total,
+            users_added=patrons_added,
+            users_updated=patrons_updated,
+            status='error' if patrons_error else 'success',
+            error_message=patrons_error
+        ))
+        db.session.commit()
 
     return dict(
         users_added=users_added, users_updated=users_updated,
@@ -1702,61 +1708,11 @@ def bulk_upload_patrons_csv():
         return redirect(url_for('routes.upload_users') + '?tab=patrons')
 
     added = updated = total = 0
-    required_cols = ['badge_id', 'first_name', 'last_name', 'email', 'grade', 'status', 'rm_num', 'role_name', 'site_name']
 
     try:
         rows = list(csv.DictReader(file.stream.read().decode('UTF-8').splitlines()))
         total = len(rows)
-        errors = []
-
-        for i, row in enumerate(rows, start=2):
-            row_errors = []
-            missing = [c for c in required_cols if not row.get(c, '').strip()]
-            if missing:
-                row_errors.append(f"Missing: {', '.join(missing)}")
-
-            role = Role.query.filter(db.func.lower(Role.role_name) == row.get('role_name', '').strip().lower()).first()
-            if not role:
-                row_errors.append(f"Role '{row.get('role_name', '')}' not found.")
-
-            site = Site.query.filter(db.func.lower(Site.site_name) == row.get('site_name', '').strip().lower()).first()
-            if not site:
-                row_errors.append(f"Site '{row.get('site_name', '')}' not found.")
-
-            if row_errors:
-                errors.append(f"Row {i} ({row.get('badge_id', '')}): {'; '.join(row_errors)}")
-                continue
-
-            patron = Patron.query.filter_by(badge_id=row['badge_id'].strip()).first()
-            if patron:
-                patron.first_name    = row['first_name'].strip()
-                patron.middle_name   = row.get('middle_name', '').strip() or None
-                patron.last_name     = row['last_name'].strip()
-                patron.email         = row['email'].strip()
-                patron.grade         = row['grade'].strip()
-                patron.status        = row['status'].strip()
-                patron.rm_num        = row['rm_num'].strip()
-                patron.guardian_name = row.get('guardian_name', '').strip() or None
-                patron.phone         = row.get('phone', '').strip() or None
-                patron.role_id       = role.id
-                patron.site_id       = site.id
-                updated += 1
-            else:
-                db.session.add(Patron(
-                    badge_id     = row['badge_id'].strip(),
-                    first_name   = row['first_name'].strip(),
-                    middle_name  = row.get('middle_name', '').strip() or None,
-                    last_name    = row['last_name'].strip(),
-                    email        = row['email'].strip(),
-                    grade        = row['grade'].strip(),
-                    status       = row['status'].strip(),
-                    rm_num       = row['rm_num'].strip(),
-                    guardian_name= row.get('guardian_name', '').strip() or None,
-                    phone        = row.get('phone', '').strip() or None,
-                    role_id      = role.id,
-                    site_id      = site.id,
-                ))
-                added += 1
+        added, updated, errors = _import_patrons(rows)
 
         db.session.commit()
         db.session.add(BulkUploadLog(
@@ -1766,7 +1722,7 @@ def bulk_upload_patrons_csv():
             users_added=added,
             users_updated=updated,
             status='success' if not errors else 'error',
-            error_message='\n'.join(errors) if errors else None
+            error_message=_patron_errors_text(errors) or None
         ))
         db.session.commit()
 
@@ -2196,8 +2152,7 @@ def devices():
     current_page_name = page_names.get(current_path, 'Unknown Page')
 
     search = request.args.get('search', '').strip()
-    default_site = '' if current_user.is_admin else str(current_user.site_id)
-    site_filter = _id_arg('site_filter', default_site)
+    site_filter = _site_filter_arg()
     category_filter = _id_arg('category_filter')
     availability_filter = request.args.get('availability_filter', '')
     per_page = request.args.get('per_page', 10, type=int)
@@ -2234,7 +2189,7 @@ def devices():
     devices = query.offset((page - 1) * per_page).limit(per_page).all()
     pagination = Pagination(page=page, per_page=per_page, total=total, css_framework='bootstrap5')
 
-    sites = Site.query.order_by(Site.site_name).all()
+    sites = _visible_sites()
     categories = Category.query.order_by(Category.category_name).all()
 
     return render_template(
@@ -2330,7 +2285,7 @@ def add_device():
     form = DeviceForm()
     # Populate dropdowns
     form.category_id.choices = [(c.id, c.category_name) for c in Category.query.order_by(Category.category_name).all()]
-    form.site_id.choices = [(s.id, s.site_name) for s in Site.query.order_by(Site.site_name).all()]
+    form.site_id.choices = [(s.id, s.site_name) for s in _visible_sites()]
     # assigned_to_id is set via the patron-picker modal (AJAX), no choices needed
 
     if form.validate_on_submit():
@@ -2353,7 +2308,7 @@ def add_device():
             brand_name=form.brand_name.data.title(),
             device_condition=form.device_condition.data,
             site_id=form.site_id.data,
-            assigned_to_id=form.assigned_to_id.data or None,
+            assigned_to_id=_assignable_patron(form.assigned_to_id.data),
             comments=form.comments.data,
             user_id=current_user.id,
             return_at=None,  # Ensure return date is empty
@@ -2388,12 +2343,13 @@ def edit_device(device_id):
     if not (current_user.is_admin or current_user.is_tech_role):    
         abort(403)
     device = db.get_or_404(Device, device_id)
+    _require_site_access(device.site_id)
     form = DeviceForm(obj=device)
 
     # Populate dropdowns
-    form.site_id.choices = [(s.id, s.site_name) for s in Site.query.all()]
+    form.site_id.choices = [(s.id, s.site_name) for s in _visible_sites()]
     form.assigned_to_id.choices = [(0, "Unassigned")] + [
-        (u.id, u.get_patron_name()) for u in Patron.query.all()
+        (u.id, u.get_patron_name()) for u in _visible_patrons().all()
     ]
     form.category_id.choices = [(c.id, c.category_name) for c in Category.query.all()]
     # Devices saved with a condition that's no longer in the list (e.g. an
@@ -2422,7 +2378,7 @@ def edit_device(device_id):
         device.device_condition = form.device_condition.data
         device.comments = form.comments.data
         device.site_id = form.site_id.data
-        device.assigned_to_id = form.assigned_to_id.data if form.assigned_to_id.data != 0 else None
+        device.assigned_to_id = _assignable_patron(form.assigned_to_id.data, current=device.assigned_to_id)
         # The check-out date is required in the database: a blank field keeps the current date.
         device.chkout_at = form.chkout_at.data or device.chkout_at
         device.return_at = form.return_at.data
@@ -2451,7 +2407,7 @@ def edit_device(device_id):
 def add_device_comment(device_id):
     if not (current_user.is_admin or current_user.is_tech_role):
         abort(403)
-    db.get_or_404(Device, device_id)
+    _require_site_access(db.get_or_404(Device, device_id).site_id)
     content = request.form.get('content', '').strip()
     if content:
         comment = DeviceComment(device_id=device_id, user_id=current_user.id, content=content)
@@ -2467,7 +2423,7 @@ def add_device_comment(device_id):
 def add_device_issue(device_id):
     if not (current_user.is_admin or current_user.is_tech_role):
         abort(403)
-    db.get_or_404(Device, device_id)
+    _require_site_access(db.get_or_404(Device, device_id).site_id)
     description = request.form.get('description', '').strip()
     if not description:
         return jsonify(success=False, message='Please enter a description.'), 400
@@ -2482,7 +2438,7 @@ def add_device_issue(device_id):
 def move_device_issues(device_id):
     if not (current_user.is_admin or current_user.is_tech_role):
         abort(403)
-    db.get_or_404(Device, device_id)
+    _require_site_access(db.get_or_404(Device, device_id).site_id)
     status = request.form.get('status')
     if status not in ('open', 'fixed'):
         return jsonify(success=False, message='Invalid status.'), 400
@@ -2508,6 +2464,7 @@ def delete_device(device_id):
     if not (current_user.is_admin or current_user.is_tech_role):
         abort(403)
     device = db.get_or_404(Device, device_id)
+    _require_site_access(device.site_id)
     db.session.delete(device)
     db.session.commit()
     flash('Device deleted successfully.', 'success')
@@ -2520,6 +2477,7 @@ def checkin_device(device_id):
     if not (current_user.is_admin or current_user.is_tech_role):
         abort(403)
     device = db.get_or_404(Device, device_id)
+    _require_site_access(device.site_id)
     old_snap = _snapshot_device(device)
     device.assigned_to_id = None
     device.return_at = datetime.now(timezone.utc)
@@ -2702,8 +2660,7 @@ def patrons():
 
     page, per_page, offset = get_page_args(page_parameter="page", per_page_parameter="per_page")
     search = request.args.get('search', '').strip()
-    default_site = '' if current_user.is_admin else str(current_user.site_id)
-    site_filter = request.args.get('site_filter', default_site).strip()
+    site_filter = _site_filter_arg()
     role_filter = request.args.get('role_filter', '').strip()
     grade_filter = request.args.get('grade_filter', '').strip()
     status_filter = request.args.get('status_filter', '').strip()
@@ -2748,7 +2705,7 @@ def patrons():
     total = query.count()
     patrons = query.order_by(Patron.first_name.asc()).offset(offset).limit(per_page).all()
 
-    sites = Site.query.order_by(Site.site_name.asc()).all()
+    sites = _visible_sites()
     roles = Role.query.order_by(Role.role_name.asc()).all()
     rooms = [r[0] for r in db.session.query(Patron.rm_num).filter(
         Patron.rm_num.isnot(None), Patron.rm_num != ''
@@ -2799,64 +2756,13 @@ def bulk_upload_patrons():
         flash('Invalid file format. Only .csv files are accepted.', 'danger')
         return redirect(url_for('routes.bulk_upload_patrons'))
 
-    added = updated = 0
-    errors = []
-    required_cols = ['badge_id', 'first_name', 'last_name', 'email', 'grade', 'status', 'rm_num', 'role_name', 'site_name']
-
     try:
         rows = list(csv.DictReader(file.stream.read().decode('UTF-8').splitlines()))
     except UnicodeDecodeError:
         flash('Could not read file. Ensure it is saved as UTF-8 encoded CSV.', 'danger')
         return redirect(url_for('routes.bulk_upload_patrons'))
 
-    for i, row in enumerate(rows, start=2):
-        row_errors = []
-        missing = [c for c in required_cols if not row.get(c, '').strip()]
-        if missing:
-            row_errors.append(f"Missing required fields: {', '.join(missing)}")
-
-        role = Role.query.filter(db.func.lower(Role.role_name) == row.get('role_name', '').strip().lower()).first()
-        if not role:
-            row_errors.append(f"Role '{row.get('role_name', '')}' not found.")
-
-        site = Site.query.filter(db.func.lower(Site.site_name) == row.get('site_name', '').strip().lower()).first()
-        if not site:
-            row_errors.append(f"Site '{row.get('site_name', '')}' not found.")
-
-        if row_errors:
-            errors.append({'row': i, 'badge_id': row.get('badge_id', ''), 'reasons': row_errors})
-            continue
-
-        patron = Patron.query.filter_by(badge_id=row['badge_id'].strip()).first()
-        if patron:
-            patron.first_name    = row['first_name'].strip()
-            patron.middle_name   = row.get('middle_name', '').strip() or None
-            patron.last_name     = row['last_name'].strip()
-            patron.email         = row['email'].strip()
-            patron.grade         = row['grade'].strip()
-            patron.status        = row['status'].strip()
-            patron.rm_num        = row['rm_num'].strip()
-            patron.guardian_name = row.get('guardian_name', '').strip() or None
-            patron.phone         = row.get('phone', '').strip() or None
-            patron.role_id       = role.id
-            patron.site_id       = site.id
-            updated += 1
-        else:
-            db.session.add(Patron(
-                badge_id     = row['badge_id'].strip(),
-                first_name   = row['first_name'].strip(),
-                middle_name  = row.get('middle_name', '').strip() or None,
-                last_name    = row['last_name'].strip(),
-                email        = row['email'].strip(),
-                grade        = row['grade'].strip(),
-                status       = row['status'].strip(),
-                rm_num       = row['rm_num'].strip(),
-                guardian_name= row.get('guardian_name', '').strip() or None,
-                phone        = row.get('phone', '').strip() or None,
-                role_id      = role.id,
-                site_id      = site.id,
-            ))
-            added += 1
+    added, updated, errors = _import_patrons(rows)
 
     try:
         db.session.commit()
@@ -2926,6 +2832,7 @@ def edit_patron(patron_id):
     current_page_name = page_names.get(current_path, 'Unknown Page')
 
     patron = db.get_or_404(Patron, patron_id)
+    _require_site_access(patron.site_id)
     form = PatronForm(obj=patron)
     form.role_id.choices = [(role.id, role.role_name) for role in Role.query.all()]
     form.site_id.choices = [(site.id, site.site_name) for site in Site.query.all()]
@@ -2964,6 +2871,7 @@ def patron_details(patron_id):
     if not (current_user.is_admin or current_user.is_tech_role):
         abort(403)
     patron = db.get_or_404(Patron, patron_id)
+    _require_site_access(patron.site_id)
     return render_template('patron_details.html', patron=patron,
                            current_page_name='Patron Details',
                            current_path=request.path)
@@ -2976,7 +2884,7 @@ def search_patrons():
     if not (current_user.is_admin or current_user.is_tech_role):
         abort(403)
     q = request.args.get('q', '').strip()
-    query = Patron.query.filter_by(status='Active')
+    query = _visible_patrons().filter_by(status='Active')
     if q:
         query = query.filter(
             db.or_(
@@ -3003,6 +2911,8 @@ def search_available_devices():
     query = Device.query.filter(
         db.or_(Device.assigned_to_id == None, Device.return_at != None)
     )
+    if _site_limit() is not None:
+        query = query.filter(Device.site_id == _site_limit())
     if q:
         query = query.filter(
             db.or_(
@@ -3030,12 +2940,16 @@ def assign_device(patron_id):
     if not (current_user.is_admin or current_user.is_tech_role):
         abort(403)
     patron = db.get_or_404(Patron, patron_id)
+    _require_site_access(patron.site_id)
     device_id = request.form.get('device_id', type=int)
     device = db.get_or_404(Device, device_id)
+    _require_site_access(device.site_id)
+    old_snap = _snapshot_device(device)
     device.assigned_to_id = patron_id
     device.chkout_at = datetime.now(timezone.utc)
     device.return_at = None
     db.session.commit()
+    _log_device_changes(device.id, current_user.id, old_snap, _snapshot_device(device))
     flash(f'Device assigned to {patron.get_patron_name()} successfully!', 'success')
     return redirect(url_for('routes.patron_details', patron_id=patron_id))
 
@@ -3047,12 +2961,15 @@ def return_device(device_id):
     if not (current_user.is_admin or current_user.is_tech_role):
         abort(403)
     device = db.get_or_404(Device, device_id)
+    _require_site_access(device.site_id)
     patron_id = device.assigned_to_id
     if patron_id is None:
         flash('This device is not assigned to anyone, so there is nothing to return.', 'info')
         return redirect(url_for('routes.devices'))
+    old_snap = _snapshot_device(device)
     device.return_at = datetime.now(timezone.utc)
     db.session.commit()
+    _log_device_changes(device.id, current_user.id, old_snap, _snapshot_device(device))
     flash('Return date set successfully.', 'success')
     return redirect(url_for('routes.patron_details', patron_id=patron_id))
 
@@ -3119,6 +3036,8 @@ def bulk_upload_devices():
             site = _find_site(row['site_name'])
             if not site:
                 row_errors.append(f"Site '{row['site_name'].strip()}' not found.")
+            elif _site_limit() is not None and site.id != _site_limit():
+                row_errors.append(f"You can only import devices for your own site, not '{site.site_name}'.")
 
             # Validate condition
             condition = row['device_condition'].strip().lower()
@@ -3128,7 +3047,7 @@ def bulk_upload_devices():
             # Lookup patron by badge_id (optional)
             patron_id = None
             if row.get('badge_id', '').strip():
-                patron = Patron.query.filter_by(badge_id=row['badge_id'].strip()).first()
+                patron = _visible_patrons().filter_by(badge_id=row['badge_id'].strip()).first()
                 if not patron:
                     row_errors.append(f"Patron with badge_id '{row['badge_id'].strip()}' not found.")
                 else:
@@ -3156,6 +3075,10 @@ def bulk_upload_devices():
 
             serial = row['serial_num'].strip()
             existing_device = Device.query.filter_by(serial_num=serial).first()
+            if existing_device and _site_limit() is not None and existing_device.site_id != _site_limit():
+                errors.append({'row': row_num, 'serial': serial,
+                               'reasons': ['This serial number belongs to a device at another site.']})
+                continue
             if existing_device:
                 existing_device.category_id = category.id
                 existing_device.brand_name = row['brand_name'].strip().title()
@@ -3212,6 +3135,7 @@ def bulk_upload_devices():
 def delete_patron(patron_id):
     is_admin()  # Ensure only admins can access this route
     patron = db.get_or_404(Patron, patron_id)
+    _require_site_access(patron.site_id)
     db.session.delete(patron)
     db.session.commit()
     flash('Patron deleted successfully!', 'warning')

@@ -1,5 +1,5 @@
 """
-Utility functions for the AssistITK12 application.
+Utility functions for the TrackITK12 application.
 Contains reusable validation and helper functions.
 """
 import re
